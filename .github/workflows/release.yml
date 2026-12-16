@@ -99,6 +99,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # 要 checkout —— 发布这一步要拿仓库里的 scripts/install.sh 当资产
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
