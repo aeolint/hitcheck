@@ -1,0 +1,22 @@
+# hitcheck 示例查询：一行一条
+#
+# 写法：
+#   普通词        → OR 语义（命中任一 term 即进候选）
+#   +强制词       → AND 语义（必须全部命中）
+#   "短语"        → Phrase 查询（要求位置相邻）
+#   # 开头        → 注释
+
+# 1. OR 语义：两个词都可能命中不同页面
+webhook timeout
+
+# 2. AND 语义：两个词必须同时出现在同一篇文档里
++webhook +timeout
+
+# 3. Phrase：要求 "webhook timeout" 位置相邻
+"webhook timeout"
+
+# 4. 全缺：一个词都没有 —— 状态应为 miss
+kubernetes ingress
+
+# 5. 部分命中：retry 在，latency 不在 —— 状态应为 partial_hit
+retry latency

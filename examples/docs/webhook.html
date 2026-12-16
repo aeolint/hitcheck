@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Webhook Delivery</title>
+  <script>var webpack_config = {mode: "production"};</script>
+  <style>body { font-family: sans-serif; }</style>
+</head>
+<body>
+  <h1>Webhook Delivery</h1>
+  <h2>Signature Verification</h2>
+  <p>
+    Every webhook delivery carries a signature header. Verify it before
+    processing the event, using the shared secret configured for your endpoint.
+  </p>
+  <h2>Delivery Attempts</h2>
+  <p>
+    A delivery that fails is attempted again. The number of attempts is
+    configurable, and each attempt is recorded in the delivery log. A request
+    timeout aborts an attempt that takes too long.
+  </p>
+  <noscript>Enable JavaScript for the interactive console.</noscript>
+</body>
+</html>

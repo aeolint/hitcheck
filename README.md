@@ -1,6 +1,330 @@
 # hitcheck
 
-> Initialized via x repo init.
+**基于 Tantivy 的文档可检索性检测 CLI。**
 
-Repository: aeolint/hitcheck
-Default branch: main
+给定一批文档和一组 query，每次运行全量建落盘索引，用 BM25 逐条查询，
+为每个 query 输出 Top-10 命中文档（命中页 / 缺失词 / 排名），形成可检索性报告。
+
+纯本地、离线、可复现、可进 CI。
+
+---
+
+## 定位：它测什么，不测什么
+
+hitcheck 测的是**词面可检索性**：在你的这批文档里，纯 BM25 词面检索能不能命中某个关键词，
+排第几，缺哪些词。
+
+它**不是**：
+
+| 不是 | 因为 |
+|---|---|
+| 搜索引擎 | 不做召回优化、不做查询改写、不做排序学习 |
+| 排名/权威度工具 | 没有 PageRank、没有外链权重、没有域名权威、不模拟人工干预 |
+| 语义工具 | 只做 lexical（词面/BM25）层；语义相似度交给另一个工具 |
+| 浏览器 | 不做真实渲染，只索引喂进来的文本（见下） |
+| 链接检查器 | 链接存活检查属于另一个工具，不在这里 |
+| schema 检测器 | 不测富媒体结果、结构化数据是否被搜索引擎采用 |
+
+**lint 的宾语是文档/页面的可检索性，不是 query。**
+
+---
+
+## 安装与构建
+
+```bash
+cargo build --release
+```
+
+依赖全部是 Rust 原生：tantivy、lindera。零 C FFI、零 Apple Framework，可纯 Rust 交叉编译。
+
+---
+
+## 快速开始
+
+```bash
+cargo run -- --docs ./examples/docs --queries ./examples/queries.txt --format json
+```
+
+仓库里自带可直接跑的样例：
+
+- `examples/docs/` —— 4 篇示例文档（英文 Markdown、英文 HTML、中文 Markdown）
+- `examples/queries.txt` —— 5 条纯文本 query（覆盖 OR / +AND / "phrase" / miss / partial）
+- `examples/queries.json` —— 6 条 JSON query（含中文，演示每条 query 单独指定语言）
+
+Markdown 输出：
+
+```bash
+cargo run -- --docs ./examples/docs --queries ./examples/queries.txt --format markdown
+```
+
+---
+
+## 输入格式
+
+### 文档集
+
+`--docs` 可给目录（递归）或文件列表，可重复。支持的扩展名：
+
+| 扩展名 | 处理方式 |
+|---|---|
+| `.html` `.htm` `.xhtml` | 抽 `<title>`、`<h1>`、`<h2>`、正文纯文本 |
+| `.md` `.markdown` `.mdx` | 抽 ATX / Setext 标题，其余当正文 |
+| 其他 | 纯文本：第一行当标题，其余当正文 |
+
+**HTML 只抽可见文本。** `<script>` / `<style>` / `<noscript>` / `<template>` / `<svg>`
+的整棵子树会被跳过 —— 它们常含大量标识符词（`webpack`、`config`），
+留在索引里会让「你的页面其实提到了 webpack」变成假阳性。
+
+**渲染内容由调用方保证。** 本工具不执行 JavaScript。SPA / CSR 页面请先用渲染器抓成
+静态 HTML 再喂进来，否则索引到的只会是一个空壳。
+
+**语言标记。** 文件名带语言后缀的自动识别：`foo.zh.md`、`foo-ja.md`、`foo_zh.md`。
+没标记的用 `--query-lang`（默认 `en`）作为默认语言。
+
+> 为什么不做内容语言检测：检测在短文档上准确率很差，猜错会让整篇文档用错分词器，
+> 报告结论直接失效 —— 不如让调用方显式指定。
+
+### 查询集
+
+`--queries` 指向一个文件，两种形态（**按扩展名 `.json` 区分，不做自动嗅探**，
+因为自动嗅探会在「query 里带引号」时误判）：
+
+**纯文本**：一行一条，`#` 开头是注释，行尾 `  # 注释` 也会被剥掉。
+
+```
+webhook timeout          # 普通词 → OR 语义
++webhook +timeout        # 强制词 → AND 语义
+"webhook timeout"        # 短语 → Phrase 查询，要求位置相邻
+```
+
+**JSON 数组**：元素是字符串，或带 `query` / `lang` 的对象（后者用于逐条指定语言）。
+
+```json
+[
+  "webhook timeout",
+  { "query": "网络超时", "lang": "zh" }
+]
+```
+
+三种语义可以混在一行里：`+webhook "retry policy" latency` =
+「必须有 webhook，且 "retry policy" 要相邻，latency 参与 OR 召回」。
+
+**停用词**：query 里的英文停用词（`the`、`to`、`is` 等，共 31 个）默认丢弃，
+但会记进报告的 `dropped_terms` —— 帮判断「字面有但被切掉」。
+
+停用词表刻意保守：像 `out`、`up` 这种没收进来 —— 对 SEO 关键词命中这个场景，
+把用户真正在搜的词当噪音丢掉，会让报告说「缺 up」而用户根本不关心。
+
+---
+
+## 输出格式
+
+### JSON（默认）
+
+```json
+{
+  "summary": { "total_queries": 10, "fully_hit": 6, "partial_hit": 3, "miss": 1 },
+  "results": [
+    {
+      "query": "webhook timeout retry",
+      "terms": ["webhook", "timeout", "retry"],
+      "status": "partial_hit",
+      "top10": [
+        {
+          "rank": 1,
+          "path": "/docs/api.md",
+          "score": 12.4,
+          "matched_terms": ["webhook", "timeout"],
+          "missing_terms": ["retry"]
+        }
+      ],
+      "missing_terms_global": ["retry"],
+      "lang": "en"
+    }
+  ]
+}
+```
+
+### Markdown
+
+`--format markdown` 出汇总表 + 每条 query 一节（rank / path / score / matched / missing）。
+
+### 状态判定
+
+| 状态 | 含义 |
+|---|---|
+| `fully_hit` | query 所有词，至少在某篇命中文档里出现过 |
+| `partial_hit` | 只命中部分词（列出 `missing_terms`） |
+| `miss` | 零命中，`top10` 为 `[]` |
+
+`missing_terms_global` = 整个候选集里都没出现过的词；
+每篇文档的 `missing_terms` = 这一篇缺哪些词。
+
+**Top-K 从候选集里排，候选集 = 至少命中一个 query term 的文档。不凑数、不塞入未命中文档。**
+候选不足 K 就给实际数量。
+
+---
+
+## 多语言 tokenizer
+
+tantivy 的一个字段只能挂一个 tokenizer，而中文要 jieba、日文要 ipadic、韩文要 ko-dic、
+英文要 simple + lowercase。所以 schema 按语言开多套字段：
+
+```
+title@en  h1@en  h2@en  body@en
+title@zh  h1@zh  h2@zh  body@zh
+```
+
+建索引时按文档语言选字段，查询时按 query 语言选同一套字段 —— 两边天然对齐。
+
+**这是硬约束：索引和查询必须用同一套 tokenizer，否则 term 词形对不上，短语查询必挂。**
+中文 query 去查英文字段，结果一定是全 miss —— 这不是 bug，是设计。
+
+| 语言码 | tokenizer | 词典 |
+|---|---|---|
+| `zh` | jieba（默认）/ cedict | `embedded://jieba` / `embedded://cc-cedict` |
+| `ja` | ipadic | `embedded://ipadic` |
+| `ko` | ko-dic | `embedded://ko-dic` |
+| 其他 | simple + lowercase + 去超长 | tantivy 内置 |
+
+jieba 与 cedict 的分词粒度不同（jieba 对网络新词切得更细，cedict 覆盖更广），
+所以只提供开关切换，不做自动混用。
+
+覆盖某个语言的 tokenizer：
+
+```bash
+hitcheck --docs ... --queries ... --tokenizer zh=cedict --tokenizer en=simple
+```
+
+词典是**编译期内嵌**进二进制的（lindera 的 `embed-*` feature），运行时不联网、不下载。
+
+---
+
+## CLI 参数
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-d, --docs <PATH>` | 必填 | 文档目录或文件，可重复 |
+| `-q, --queries <FILE>` | 必填 | 查询文件（`.txt` 纯文本 / `.json` JSON 数组） |
+| `--index-dir <DIR>` | `./hitcheck_index` | 索引目录。**每次运行重建**，旧目录会被清空 |
+| `--format <json\|markdown>` | `json` | 输出格式 |
+| `--top-k <N>` | `10` | 每条 query 返回几条命中 |
+| `--boost-title <F>` | `3.0` | title 字段权重 |
+| `--boost-h1 <F>` | `2.0` | h1 字段权重 |
+| `--boost-h2 <F>` | `1.5` | h2 字段权重 |
+| `--boost-body <F>` | `1.0` | body 字段权重 |
+| `--k1 <F>` | `1.2` | BM25 k1（词频饱和） |
+| `--b <F>` | `0.75` | BM25 b（文档长度归一） |
+| `--query-lang <LANG>` | `en` | query 的默认语言；文档没有语言标记时也用它 |
+| `--tokenizer <LANG=NAME>` | — | 覆盖 tokenizer，可重复。NAME ∈ `simple`/`jieba`/`cedict`/`ipadic`/`ko-dic` |
+| `--log-level <LEVEL>` | `warn` | 日志级别（tracing） |
+
+boost 作用在**查询**上（tantivy 的 schema 里没有字段权重这个东西），
+所以改 boost 不需要改 schema 结构。
+
+---
+
+## 召回 vs 排序
+
+这是这套工具里最容易搞错的地方，所以写清楚：
+
+- **召回**由 Boolean 树决定：强制词 AND、短语 AND、普通词 OR
+- **排序**才由 BM25 决定
+- 候选集 = 至少命中一个 query term 的文档
+
+BM25 不是召回器。词频再高也进不了没命中的候选集；boost 再大也不会把没命中的文档拉进来。
+
+---
+
+## 索引落盘
+
+索引写在 `--index-dir` 指定的目录里，搜索时 tantivy 自动 mmap。
+不是纯内存、不常驻 —— 建完索引后进程退出，下次运行重建。
+
+每次都重建是刻意的：报告要反映「此刻这批文档」的状态，增量索引做不到这一点。
+
+---
+
+## 性能
+
+10,000 篇文档（其中 2,000 篇中文，走 jieba）+ 5 条 query：
+
+| 构建 | 耗时 |
+|---|---|
+| `--release` | 约 2.9 秒 |
+| debug | 约 4.7 秒 |
+
+包含全量建索引、合并 segment、全部 query 检索。
+
+---
+
+## 不做（Out of Scope）
+
+- server / HTTP / sidecar / 守护进程
+- 增量更新 / manifest / 文件监听
+- PageRank / 外链权重 / 域名权威
+- 向量检索 / 语义相似度
+- 真实浏览器渲染
+- 链接存活检查
+- schema / 富媒体结果是否被搜索引擎采用
+- 手动指定文档排名
+- 联网
+
+---
+
+## 目录结构
+
+```
+src/
+  main.rs            # CLI 入口（clap），薄壳
+  lib.rs             # 核心：pub fn run_check(...) -> Result<Report>
+  config.rs          # boost、tokenizer、k1/b、top_k 等可调
+  index/
+    schema.rs        # schema 定义 + 按语言的字段集
+    builder.rs       # 全量建索引、按 lang 路由 tokenizer
+    extract.rs       # HTML / Markdown / 纯文本 抽取
+    tokenizers.rs    # tantivy + lindera 的 tokenizer 注册
+  search/
+    query.rs         # query 解析：OR / +AND / "phrase"
+    ranker.rs        # BM25 搜索 + 结果组装
+  report/
+    types.rs         # 报告结构（serde）
+    json.rs
+    markdown.rs
+examples/
+  docs/              # 示例文档
+  queries.txt        # 纯文本 query
+  queries.json       # JSON query（含中文）
+tests/
+  integration.rs     # 端到端测试
+```
+
+核心逻辑在 `lib.rs`，CLI 只是薄壳。
+
+---
+
+## 测试
+
+```bash
+cargo test
+```
+
+35 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取、schema 构建、停用词；
+集成测试覆盖字段加权、短语相邻性、中文命中、状态判定、Top-K 不凑数、落盘、
+可复现性、tokenizer 覆盖生效。
+
+---
+
+## 依赖版本（2026-12 查证）
+
+| crate | 版本 | 备注 |
+|---|---|---|
+| tantivy | 0.27 | rust-version 1.88 |
+| lindera | 7.4.2 | facade crate；`dictionary`/`segmenter`/`mode` 从 crate 根导出 |
+| lindera-tantivy | 7.4.2 | tantivy 集成；依赖 `tantivy-tokenizer-api` 0.7，与 tantivy 0.27 对得上 |
+| clap | 4.6 | derive |
+| serde / serde_json | 1 / 1.0 | |
+| anyhow / thiserror | 1 / 2.0 | |
+| tracing | 0.1 | 配 tracing-subscriber 0.3 |
+| scraper | 0.29 | HTML 解析；无「删除节点」API，剔除靠跳过子树 |
+| ego-tree | 0.11 | scraper 的树遍历类型，必须与 scraper 同版本 |

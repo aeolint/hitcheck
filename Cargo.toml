@@ -1,0 +1,27 @@
+[package]
+name = "hitcheck"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "基于 Tantivy 的文档可检索性检测 CLI —— 只测词面命中，不测排名、不测语义"
+license = "MIT"
+
+[dependencies]
+tantivy = { version = "0.27", features = ["mmap", "stopwords", "lz4-compression"] }
+lindera = { version = "7.4.2", default-features = false, features = ["mmap", "analysis"] }
+lindera-tantivy = { version = "7.4.2", features = ["embed-jieba", "embed-cc-cedict", "embed-ipadic", "embed-ko-dic"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+scraper = "0.29"
+ego-tree = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3

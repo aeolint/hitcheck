@@ -1,0 +1,8 @@
+[
+  "webhook timeout",
+  "+webhook +timeout",
+  "\"webhook timeout\"",
+  { "query": "网络超时", "lang": "zh" },
+  { "query": "重试策略", "lang": "zh" },
+  { "query": "kubernetes ingress", "lang": "en" }
+]
