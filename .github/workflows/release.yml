@@ -103,9 +103,12 @@ jobs:
         with:
           path: dist
 
-      - name: 校验和
+      - name: 摊平并算校验和
         run: |
           cd dist
+          # download-artifact 会按 artifact 名建子目录 —— 资产散在目录里，
+          # sha256sum *.xz 找不到文件。摊平再算。
+          find . -name '*.xz' -exec mv {} . \;
           sha256sum *.xz > SHA256SUMS
           cat SHA256SUMS
 
