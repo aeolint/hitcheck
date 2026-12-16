@@ -7,23 +7,45 @@ Top-10 命中（命中页 / 缺失词 / 排名）。纯本地、离线、可复�
 
 **不是搜索引擎**：不测语义、不模拟人工排名干预、不做 server、不做增量、不联网。
 
+## 命令行
+
+```bash
+npx hitcheck --docs ./examples/docs --queries ./examples/queries.txt --format json
+```
+
+## node 里直接调用
+
+```js
+import { check, checkMarkdown } from 'hitcheck';
+
+const report = await check({
+  docs: './docs',
+  queries: './queries.txt',
+  topK: 10,
+});
+
+console.log(report.summary);   // { total_queries, fully_hit, partial_hit, miss }
+console.log(report.results[0].top10);
+```
+
+`check()` 返回报告对象；`checkMarkdown()` 返回 Markdown 简报字符串。
+底下是同一个 Rust 二进制 —— 逻辑只有一份。
+
 ## 装
 
 ```bash
-cargo install hitcheck          # crates.io 上的二进制（跨平台）
+npm install hitcheck      # 装的时候自动从 GitHub Release 下对应平台的二进制
 ```
 
-> npm 包目前只占位：hitcheck 是 Rust 写的，二进制带 CJK 词典有 200 MB 出头，
-> 一个 npm 包塞不下。等有了按平台分发的 release，npm 这条路才真正可用。
-
-## 用
+或者用 crates.io（从源码编译，要 Rust 工具链）：
 
 ```bash
-hitcheck --docs ./examples/docs --queries ./examples/queries.txt --format json
-hitcheck --docs ./docs --queries ./queries.json --top-k 20 --index-dir ./idx
+cargo install hitcheck
 ```
 
-三种 query 写法：普通词（OR）、`+强制词`（AND）、`"短语"`（要求相邻）。
+> 二进制带 CJK 词典有 200 MB 出头，所以 npm 包里不直接带，改成从
+> [GitHub Release](https://github.com/aeolint/hitcheck/releases) 下载（xz 压缩，约 35 MB，
+> 校验 sha256）。
 
 ## 文档
 
