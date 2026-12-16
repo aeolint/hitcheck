@@ -1,0 +1,35 @@
+{
+  "name": "hitcheck",
+  "version": "0.1.0",
+  "description": "Document retrievability checker: BM25 lexical hit regression over a document set, built on Tantivy.",
+  "keywords": [
+    "tantivy",
+    "bm25",
+    "seo",
+    "aeo",
+    "retrieval"
+  ],
+  "homepage": "https://github.com/aeolint/hitcheck",
+  "bugs": {
+    "url": "https://github.com/aeolint/hitcheck/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aeolint/hitcheck.git"
+  },
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "bin": {
+    "hitcheck": "bin/hitcheck.mjs"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
