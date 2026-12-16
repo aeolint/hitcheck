@@ -1,0 +1,153 @@
+name: release
+
+# 发版：打 tag 就跑，产出各平台的二进制（xz 压缩）+ 校验和。
+#
+# 为什么要自己发二进制：cargo install 是从源码编译的（要 Rust 工具链），
+# 而 npm 装的人只想 `npx hitcheck` 就能跑 —— 二进制得先有。
+#
+# 交叉编译用 zig：纯 Rust 交叉编译，不依赖 macOS runner，也不会拖进
+# Security.framework 之类的平台框架（那些会让交叉编译断掉）。
+# zig 只当工具链用，不写代码。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（例如 v0.1.0）"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS 原生编（不用交叉 —— zig 跨编到 macOS 未必稳）
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            asset: hitcheck-aarch64-apple-darwin
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            asset: hitcheck-x86_64-apple-darwin
+          # linux 与 windows 用 zig 交叉编
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: hitcheck-x86_64-unknown-linux-gnu
+          - runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            asset: hitcheck-aarch64-unknown-linux-gnu
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: hitcheck-x86_64-unknown-linux-musl
+          - runner: ubuntu-latest
+            target: x86_64-pc-windows-gnu
+            asset: hitcheck-x86_64-pc-windows-gnu.exe
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: 装 zig（交叉编译的链接器）
+        if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: 装 xz
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xz-utils
+      - name: 装 xz
+        if: runner.os == 'macOS'
+        run: brew install xz
+
+      - uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: 编译
+        run: cargo zigbuild --release --target ${{ matrix.target }}
+
+      - name: 压缩（xz -9：207 MB → 35 MB）
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bin="target/${{ matrix.target }}/release/hitcheck"
+          [ -f "$bin" ] || bin="$bin.exe"
+          xz -9 -T0 -c "$bin" > "dist/${{ matrix.asset }}.xz"
+          ls -lh "dist/${{ matrix.asset }}.xz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}.xz
+          retention-days: 7
+
+  release:
+    name: 发布
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: 校验和
+        run: |
+          cd dist
+          sha256sum *.xz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 装脚本
+        run: cp scripts/install.sh dist/install.sh
+
+      - name: 建 release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: ${{ github.event.inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          files: |
+            dist/*.xz
+            dist/SHA256SUMS
+            dist/install.sh
+          body: |
+            hitcheck —— 文档可检索性检测 CLI（Rust + Tantivy）。
+
+            每个平台的二进制都做了 xz 压缩（约 35 MB）。
+
+            安装（自动认平台、校验 sha256）：
+
+            ```
+            curl -fsSL https://github.com/aeolint/hitcheck/releases/latest/download/install.sh | sh
+            ```
+
+            或者用 crates.io（从源码编译，要 Rust 工具链）：
+
+            ```
+            cargo install hitcheck
+            ```
+
+            平台资产：
+
+            | 平台 | 资产 |
+            |---|---|
+            | macOS (Apple Silicon) | hitcheck-aarch64-apple-darwin.xz |
+            | macOS (Intel) | hitcheck-x86_64-apple-darwin.xz |
+            | Linux (x86_64, glibc) | hitcheck-x86_64-unknown-linux-gnu.xz |
+            | Linux (aarch64, glibc) | hitcheck-aarch64-unknown-linux-gnu.xz |
+            | Linux (x86_64, 静态) | hitcheck-x86_64-unknown-linux-musl.xz |
+            | Windows (x86_64) | hitcheck-x86_64-pc-windows-gnu.exe.xz |

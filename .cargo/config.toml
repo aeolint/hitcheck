@@ -1,0 +1,28 @@
+# 交叉编译用 zig —— 纯 Rust 交叉编译，不依赖 macOS runner，也不拖进
+# Security.framework 之类的平台框架（那些会让交叉编译断掉）。
+#
+# zig 只当**工具链**用，不写代码。
+#
+# 各目标的设置：
+#   linker  = cargo-zigbuild  —— 让 cargo 把链接交给 zig
+#   runner  = zig cc          —— cargo run / cargo test 时用它跑交叉产物
+#   +crt-static              —— linux-gnu 与 musl 静态链接，单文件扔哪都能跑
+
+[target.x86_64-unknown-linux-gnu]
+linker = "cargo-zigbuild"
+runner = "zig cc"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-unknown-linux-gnu]
+linker = "cargo-zigbuild"
+runner = "zig cc"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-unknown-linux-musl]
+linker = "cargo-zigbuild"
+runner = "zig cc"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+linker = "cargo-zigbuild"
+runner = "zig cc"
