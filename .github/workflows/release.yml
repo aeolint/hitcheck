@@ -61,7 +61,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          # 注意是 `target`（单数）—— 写成 `targets:` 会被忽略，
+          # 目标的 std 就不装，编译时报 "can't find crate for core"
+          target: ${{ matrix.target }}
 
       - name: 装 zig（交叉编译的链接器）
         uses: mlugg/setup-zig@v2
