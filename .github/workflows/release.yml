@@ -30,26 +30,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS 原生编（不用交叉 —— zig 跨编到 macOS 未必稳）
+          # 全部用 macOS runner（公开仓的 macOS 分钟不花钱）：
+          #   - darwin 目标原生编
+          #   - linux / windows 目标用 zig 交叉编
+          #
+          # 为什么不用 ubuntu 编 linux-gnu：宿主与目标同 triple 时，
+          # .cargo/config.toml 里的链接配置会套到 build script 上，
+          # cargo-zigbuild 被 cargo 当链接器调会收到 cargo 的参数而报错。
+          # 宿主是 macOS 就没有这个冲突。
           - runner: macos-latest
             target: aarch64-apple-darwin
             asset: hitcheck-aarch64-apple-darwin
+            build: native
           - runner: macos-latest
             target: x86_64-apple-darwin
             asset: hitcheck-x86_64-apple-darwin
-          # linux 与 windows 用 zig 交叉编
-          - runner: ubuntu-latest
+            build: native
+          - runner: macos-latest
             target: x86_64-unknown-linux-gnu
             asset: hitcheck-x86_64-unknown-linux-gnu
-          - runner: ubuntu-latest
+            build: zig
+          - runner: macos-latest
             target: aarch64-unknown-linux-gnu
             asset: hitcheck-aarch64-unknown-linux-gnu
-          - runner: ubuntu-latest
+            build: zig
+          - runner: macos-latest
             target: x86_64-unknown-linux-musl
             asset: hitcheck-x86_64-unknown-linux-musl
-          - runner: ubuntu-latest
+            build: zig
+          - runner: macos-latest
             target: x86_64-pc-windows-gnu
             asset: hitcheck-x86_64-pc-windows-gnu.exe
+            build: zig
 
     steps:
       - uses: actions/checkout@v4
@@ -60,22 +72,23 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: 装 zig（交叉编译的链接器）
-        if: runner.os == 'Linux'
+        if: matrix.build == 'zig'
         uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
 
       - name: 装 xz
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xz-utils
-      - name: 装 xz
-        if: runner.os == 'macOS'
         run: brew install xz
 
       - uses: taiki-e/install-action@cargo-zigbuild
 
       - name: 编译
-        run: cargo zigbuild --release --target ${{ matrix.target }}
+        run: |
+          if [ "${{ matrix.build }}" = "native" ]; then
+            cargo build --release --target ${{ matrix.target }}
+          else
+            cargo zigbuild --release --target ${{ matrix.target }}
+          fi
 
       - name: 压缩（xz -9：207 MB → 35 MB）
         shell: bash

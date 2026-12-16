@@ -24,6 +24,7 @@
   },
   "files": [
     "bin",
+    "index.mjs",
     "README.md"
   ],
   "engines": {
@@ -31,5 +32,12 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "postinstall": "node scripts/postinstall.mjs"
   }
 }

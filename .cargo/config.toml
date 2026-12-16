@@ -3,26 +3,19 @@
 #
 # zig 只当**工具链**用，不写代码。
 #
-# 各目标的设置：
-#   linker  = cargo-zigbuild  —— 让 cargo 把链接交给 zig
-#   runner  = zig cc          —— cargo run / cargo test 时用它跑交叉产物
-#   +crt-static              —— linux-gnu 与 musl 静态链接，单文件扔哪都能跑
+# ⚠️ 这里只放 rustflags，**不要放 linker / runner**：
+# 那两项会套到 build script 上（宿主的构建脚本也走同一条链接配置），
+# 而 cargo-zigbuild 是 cargo 子命令、被 cargo 当链接器调会收到 cargo 的参数
+# （"-m" 之类）直接报错。链接交给 `cargo zigbuild` 自己设 —— 它知道怎么绕开。
 
 [target.x86_64-unknown-linux-gnu]
-linker = "cargo-zigbuild"
-runner = "zig cc"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-unknown-linux-gnu]
-linker = "cargo-zigbuild"
-runner = "zig cc"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.x86_64-unknown-linux-musl]
-linker = "cargo-zigbuild"
-runner = "zig cc"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.x86_64-pc-windows-gnu]
-linker = "cargo-zigbuild"
-runner = "zig cc"
+rustflags = []
