@@ -1,6 +1,6 @@
 {
   "name": "hitcheck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Document retrievability checker: BM25 lexical hit regression over a document set, built on Tantivy.",
   "keywords": [
     "tantivy",

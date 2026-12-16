@@ -1,0 +1,43 @@
+name: publish-npm
+
+# 用 npm 的 trusted publishing（OIDC）发版 —— CI 里不用长命 token。
+#
+# npm 侧要先把这个仓与这个工作流登记成 trusted publisher，
+# 发版时 npm 会拿 GitHub 的 OIDC token 换一张短命的发布凭据。
+#
+# 发出去的包在 npm/ 目录里（站点仓的 npm/ 子目录）——
+# Rust 的二进制不进包（207 MB 塞不下），postinstall 从 GitHub Release 下。
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # npm 11.5.1+ 才认 OIDC 的 trusted publishing
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      # --ignore-scripts：postinstall 是给用户装的时候下二进制用的，
+      # 我们自己发版不需要它（也不该在 CI 里下 35 MB 又解 211 MB）
+      - run: npm install --no-audit --no-fund --ignore-scripts
+
+      - run: npm publish
+        env:
+          # trusted publishing 模式不需要 NODE_AUTH_TOKEN ——
+          # npm 会用 runner 给的 ACTIONS_ID_TOKEN_* 自动换凭据
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
