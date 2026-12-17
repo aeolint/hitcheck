@@ -1,6 +1,6 @@
 [package]
 name = "hitcheck"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 description = "基于 Tantivy 的文档可检索性检测 CLI —— 只测词面命中，不测排名、不测语义"
