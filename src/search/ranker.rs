@@ -166,6 +166,26 @@ impl Ranker {
         })
     }
 
+    /// 用某个语言的分词器切一段文本，返回 term 列表。
+    ///
+    /// 为什么对外暴露：蚕食检测要比较「两篇标题的词集重合度」，
+    /// 它必须与索引、查询用同一套分词 —— 否则中文标题被切成另一种粒度，
+    /// 「同一批词」这件事就判错了。
+    pub fn analyze(&self, text: &str, lang: &str) -> Vec<String> {
+        let lang = crate::config::normalize_lang(lang);
+        let family = match self.hs.fields_for(&lang) {
+            Some(f) => f.family,
+            // 语言不在索引里 → 用默认家族；文档没有语言标记时会走到这里
+            None => self.config.family_for(&lang),
+        };
+        let mut analyzer = self
+            .index
+            .tokenizers()
+            .get(family.name())
+            .expect("tokenizer 未注册，建索引时必然已注册");
+        super::tokenize_terms(&mut analyzer, text)
+    }
+
     /// 判断一篇文档命中了哪些词、缺哪些词、哪些词只是弱命中。
     ///
     /// 直接看文档的 stored 文本里有没有这个词，而不是再跑一次检索 ——

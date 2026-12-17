@@ -138,7 +138,7 @@ impl Default for Config {
             bm25: Bm25Params::default(),
             lang_tokenizers: Default::default(),
             default_query_lang: "en".to_string(),
-            contest_ratio: 0.7,
+            contest_ratio: 0.6,
             overlap: 0.6,
         }
     }

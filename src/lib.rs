@@ -7,23 +7,29 @@
 //! 这里的结论只有一个前提 —— 纯词面检索下能不能被找到。
 
 pub mod config;
+pub mod contest;
 pub mod index;
 pub mod report;
 pub mod search;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use tracing::info;
 
 use config::{normalize_lang, Config};
-use report::types::{HitDoc, QueryResultOut, QueryStatus, Report};
+use contest::overlap::HeadingTerms;
+use report::types::{ContestedQuery, HitDoc, QueryResultOut, QueryStatus, Report};
 
 /// 跑一次检测。
 ///
 /// 流程固定三步：全量建索引 → 逐条 query 检索 → 组装报告。
 /// 每次都重建索引 —— 这不是缺陷，是刻意的：
 /// 报告要反映「此刻这批文档」的状态，增量索引做不到这一点。
+///
+/// 第四步是蚕食检测：在已有结果上再问两个问题
+/// ——「这条 query 被几篇抢」与「哪两篇在抢同一批词」。
 pub fn run_check(
     docs: &[PathBuf],
     queries: &[QueryInput],
@@ -68,6 +74,11 @@ pub fn run_check(
             })
             .collect();
 
+        // 蚕食信号一：这条 query 有没有多篇咬得紧。
+        // 判定放在这里而不是检索层 —— 它只需要 top-k 的分数，是纯后处理。
+        let contenders = contest::contenders_of(&top10, config.contest_ratio);
+        let contested = contenders.len() >= 2;
+
         results.push(QueryResultOut {
             query: q.text.clone(),
             terms: r.parsed.terms.clone(),
@@ -77,10 +88,57 @@ pub fn run_check(
             weak_terms_global: r.weak_global.clone(),
             dropped_terms: r.parsed.dropped.clone(),
             lang,
+            contested,
+            contenders: if contested { contenders } else { Vec::new() },
         });
     }
 
-    Ok(Report::summarize(results))
+    let mut report = Report::summarize(results);
+
+    // 顶层汇总：被抢的 query 列表
+    report.contested_queries = report
+        .results
+        .iter()
+        .filter(|r| r.contested)
+        .map(|r| ContestedQuery {
+            query: r.query.clone(),
+            contenders: r.contenders.clone(),
+        })
+        .collect();
+
+    // 蚕食信号二：哪两篇在抢同一批词。
+    // 词集从标题与小标题来 —— 这是页面「声称自己讲什么」的地方。
+    report.overlapping_pages = contest::overlap::overlapping_pairs(
+        &heading_terms(&ranker, &sources),
+        config.overlap,
+    );
+
+    Ok(report)
+}
+
+/// 抽出每篇文档的标题与小标题词集。
+///
+/// 为什么用文档自己的语言分词器：中文标题用 jieba 切成词、
+/// 英文用 simple 切成词，混用会让「同一批词」这件事判错。
+/// 与索引、查询同源，分词口径才一致。
+fn heading_terms(
+    ranker: &search::ranker::Ranker,
+    sources: &[index::builder::SourceDoc],
+) -> Vec<HeadingTerms> {
+    sources
+        .iter()
+        .map(|d| {
+            let text = format!("{} {} {}", d.title, d.h1, d.h2);
+            let terms: BTreeSet<String> = ranker
+                .analyze(&text, &d.lang)
+                .into_iter()
+                .collect();
+            HeadingTerms {
+                path: d.path.clone(),
+                terms,
+            }
+        })
+        .collect()
 }
 
 /// 一条输入的 query。

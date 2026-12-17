@@ -73,6 +73,17 @@ struct Cli {
     #[arg(long = "tokenizer", value_name = "LANG=NAME", value_parser = parse_tokenizer)]
     tokenizer: Vec<(String, TokenizerFamily)>,
 
+    /// 争抢阈值：第二名的分数达到第一名的这个比例，才算「咬得紧」
+    ///
+    /// 用比值而不是绝对分差：BM25 的绝对分跨 query 不可比，
+    /// 只有同一条 query 内部的分数能比。
+    #[arg(long, default_value_t = 0.7, value_name = "RATIO")]
+    contest_ratio: f32,
+
+    /// 页面重叠阈值：标题与小标题词集的 Jaccard 相似度超过它就报重叠
+    #[arg(long, default_value_t = 0.6, value_name = "RATIO")]
+    overlap: f32,
+
     /// 日志级别
     #[arg(long, default_value = "warn", value_name = "LEVEL")]
     log_level: String,
@@ -124,6 +135,8 @@ fn main() -> Result<()> {
             b: cli.b,
         },
         default_query_lang: cli.query_lang.clone(),
+        contest_ratio: cli.contest_ratio,
+        overlap: cli.overlap,
         ..Config::default()
     };
     for (lang, family) in &cli.tokenizer {

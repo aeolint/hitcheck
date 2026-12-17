@@ -12,7 +12,7 @@
 ## 定位：它测什么，不测什么
 
 hitcheck 测的是**词面可检索性**：在你的这批文档里，纯 BM25 词面检索能不能命中某个关键词，
-排第几，缺哪些词。
+排第几，缺哪些词，以及**几篇页面在互相抢同一批流量**（蚕食检测）。
 
 它**不是**：
 
@@ -24,6 +24,7 @@ hitcheck 测的是**词面可检索性**：在你的这批文档里，纯 BM25 �
 | 浏览器 | 不做真实渲染，只索引喂进来的文本（见下） |
 | 链接检查器 | 链接存活检查属于另一个工具，不在这里 |
 | schema 检测器 | 不测富媒体结果、结构化数据是否被搜索引擎采用 |
+| 重复内容/惩罚检测 | 蚕食检测测的是「会不会互相抢流量」，不是「搜索引擎会不会罚你」 |
 
 **lint 的宾语是文档/页面的可检索性，不是 query。**
 
@@ -154,11 +155,18 @@ webhook timeout          # 普通词 → OR 语义
       ],
       "missing_terms_global": ["retry"],
       "weak_terms_global": [],
-      "lang": "en"
+      "lang": "en",
+      "contested": false
     }
-  ]
+  ],
+  "contested_queries": [],
+  "overlapping_pages": []
 }
 ```
+
+`contested` / `contenders` / `contested_queries` / `overlapping_pages` 是
+**蚕食检测**的字段，见下节「蚕食检测：页面之间互相抢流量」。
+没有争抢与重叠时它们是空的或不出现。
 
 ### Markdown
 
@@ -190,6 +198,101 @@ webhook timeout          # 普通词 → OR 语义
 `weak_terms` = 这一篇文档里只在正文出现的词；
 `weak_terms_global` = 整个候选集里没有任何一篇把它放进标题/小标题的词。
 候选不足 K 就给实际数量。
+
+---
+
+## 蚕食检测：页面之间互相抢流量
+
+AEO/SEO 里有个反复出现的现象叫**蚕食（cannibalization）**：
+**同一个 query 有好几篇页面都排得上，而搜索引擎与答案引擎只会挑一篇** ——
+其余的页面就等于没有。
+
+原来的报告只说「这条 query 谁排第几」，说不出「这条 query 被好几篇抢」。
+现在补两个信号。
+
+### 信号一：query 级争抢（`contested` / `contenders`）
+
+对每条 query，看它的 top-k 命中里**有没有多篇咬得紧**。
+
+**怎么定「咬得紧」**：第二名的分数达到第一名的 `--contest-ratio` 倍（默认 `0.7`）就算咬得紧。
+
+**为什么用分数比而不是绝对分差**：BM25 的绝对分在不同 query 之间不可比 ——
+query 的词越多、文档越长，分数量级就越大。只有**同一条 query 内**的分数才能比。
+比值把这条 query 内部的相对差距归一化，阈值才有稳定含义。
+
+**为什么第一名与第二名比，而不是两两比**：引擎在这条 query 上只会选一篇，
+所以「谁跟得上第一名」才是争抢的判据，跟第三名比没意义。
+
+一篇命中不算争抢 —— 引擎挑它没别的可选，不存在流量被分走的问题。
+所以 `contested` 为 `false` 时，报告里**不出现** `contenders` 字段。
+
+### 信号二：页面级重叠（`overlapping_pages`）
+
+对每一对文档，算 **title + headings 的词集 Jaccard 相似度**，
+超过 `--overlap`（默认 `0.6`）就报这一对。
+
+**为什么只看标题与小标题**：这两处是页面「声称自己讲什么」的地方。
+两篇在这里的词高度重合，就是两篇都声称在回答同一批查询。
+正文里的重合是正常现象 —— 都提到「API」不算重叠。
+
+**为什么用词集而不是词频**：词频差是写作风格的差异，词集重合才是争同一批词。
+
+### 怎么读输出
+
+JSON：
+
+```json
+{
+  "results": [
+    {
+      "query": "webhook retry",
+      "status": "fully_hit",
+      "top10": [
+        { "rank": 1, "path": "/docs/a.md", "score": 4.70 },
+        { "rank": 2, "path": "/docs/b.md", "score": 4.11 }
+      ],
+      "lang": "en",
+      "contested": true,
+      "contenders": [
+        { "path": "/docs/a.md", "score": 4.70, "gap": 0.0 },
+        { "path": "/docs/b.md", "score": 4.11, "gap": 0.59 }
+      ]
+    }
+  ],
+  "contested_queries": [
+    {
+      "query": "webhook retry",
+      "contenders": [
+        { "path": "/docs/a.md", "score": 4.70, "gap": 0.0 },
+        { "path": "/docs/b.md", "score": 4.11, "gap": 0.59 }
+      ]
+    }
+  ],
+  "overlapping_pages": [
+    {
+      "a": "/docs/a.md",
+      "b": "/docs/b.md",
+      "similarity": 0.83,
+      "shared_terms": ["backoff", "overview", "policy", "retry", "webhook"]
+    }
+  ]
+}
+```
+
+Markdown 里是两节：**Contended queries**（被抢的 query：哪几篇在抢、分数与差距）
+与 **Overlapping pages**（哪两篇在抢同一批词、共享了哪些词）。
+
+### 边界
+
+**这是词面层面的信号，不是判决。** BM25 排第一不等于真会被选中 ——
+真实引擎的排序里还有几百个信号（外链、权威、页面体验、语义模型……）。
+
+- **不做语义相似**：共享的是词，不是意思。两篇讲同一件事但用词完全不同 —— 词面看不出来；
+  两篇共享了词但意思不同 —— 词面也看不出来。
+- **不联网、不查真实排名**：全部从本地索引算。
+- **不是 duplicate content 检测，也不是 penalty 检测**：
+  我们测的是「会不会互相蚕食流量」，不是「搜索引擎会不会罚你」。
+- 报告里的说法是「这几篇在抢」，**不是**「你的页面会被降权」。
 
 ---
 
@@ -245,6 +348,8 @@ hitcheck --docs ... --queries ... --tokenizer zh=cedict --tokenizer en=simple
 | `--b <F>` | `0.75` | BM25 b（文档长度归一） |
 | `--query-lang <LANG>` | `en` | query 的默认语言；文档没有语言标记时也用它 |
 | `--tokenizer <LANG=NAME>` | — | 覆盖 tokenizer，可重复。NAME ∈ `simple`/`jieba`/`cedict`/`ipadic`/`ko-dic` |
+| `--contest-ratio <RATIO>` | `0.7` | 争抢阈值：第二名的分数达到第一名的这个比例才算「咬得紧」 |
+| `--overlap <RATIO>` | `0.6` | 页面重叠阈值：标题与小标题词集的 Jaccard 相似度超过它就报重叠 |
 | `--log-level <LEVEL>` | `warn` | 日志级别（tracing） |
 
 boost 作用在**查询**上（tantivy 的 schema 里没有字段权重这个东西），
@@ -342,6 +447,9 @@ src/
   search/
     query.rs         # query 解析：OR / +AND / "phrase"
     ranker.rs        # BM25 搜索 + 结果组装
+  contest/
+    mod.rs           # 蚕食信号一：query 级争抢（谁咬得紧）
+    overlap.rs       # 蚕食信号二：页面级重叠（标题词集 Jaccard）
   report/
     types.rs         # 报告结构（serde）
     json.rs
@@ -364,9 +472,11 @@ tests/
 cargo test
 ```
 
-45 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取（含 alt 文本）、schema 构建、停用词；
+70 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取（含 alt 文本）、schema 构建、停用词、
+蚕食判定的比值与 Jaccard 计算；
 集成测试覆盖字段加权、短语相邻性、中文命中、状态判定、Top-K 不凑数、落盘、
-可复现性、tokenizer 覆盖生效、alt 文本命中、强弱命中区分、索引字段声明。
+可复现性、tokenizer 覆盖生效、alt 文本命中、强弱命中区分、索引字段声明、
+蚕食检测（咬紧报争抢、差距大不报、标题重合报重叠、不重合不报、阈值可配）。
 
 ---
 

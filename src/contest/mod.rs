@@ -31,7 +31,8 @@ use crate::report::types::{Contender, HitDoc};
 /// 所以「谁跟得上第一名」才是争抢的判据。跟第三名比没意义。
 ///
 /// 返回按分数降序的竞争者（含第一名自己，gap 为 0）。
-/// 不争抢（只有一篇命中，或第二名远低于阈值）时返回空数组。
+/// **只有一篇咬得紧时返回空数组** —— 一篇不算争抢：
+/// 引擎挑它没别的可选，不存在流量被分走的问题。
 pub fn contenders_of(top: &[HitDoc], ratio: f32) -> Vec<Contender> {
     let Some(first) = top.first() else {
         return Vec::new();
@@ -56,6 +57,10 @@ pub fn contenders_of(top: &[HitDoc], ratio: f32) -> Vec<Contender> {
             });
         }
     }
+    // 只有一篇就是「没人在抢」，报告不该出现这个字段
+    if out.len() < 2 {
+        return Vec::new();
+    }
     out
 }
 
@@ -63,7 +68,7 @@ pub fn contenders_of(top: &[HitDoc], ratio: f32) -> Vec<Contender> {
 ///
 /// 一篇不算争抢 —— 引擎挑它没别的可选，不存在流量被分走的问题。
 pub fn is_contested(top: &[HitDoc], ratio: f32) -> bool {
-    contenders_of(top, ratio).len() >= 2
+    !contenders_of(top, ratio).is_empty()
 }
 
 #[cfg(test)]

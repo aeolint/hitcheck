@@ -465,3 +465,257 @@ fn markdown_explains_weak_terms() {
     assert!(md.contains("retry"), "{md}");
     assert!(md.contains("弱信号"), "{md}");
 }
+
+/// 蚕食信号一：一条 query 被两篇咬紧 → 报争抢。
+///
+/// 两篇几乎在讲同一件事，分数自然接近 —— 这正是「在抢同一批流量」的形态。
+#[test]
+fn tight_pair_is_reported_as_contested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    // 一篇标题命中，一篇标题+正文都命中 —— 分数有差距但仍咬得紧
+    write_doc(&docs, "a.md", "# Webhook Retry\n\nwebhook retry policy\n");
+    write_doc(&docs, "b.md", "# Webhook Retry\n\nwebhook retry policy guide\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let r = &report.results[0];
+    assert!(r.contested, "两篇咬得紧该报争抢: {r:?}");
+    assert_eq!(r.contenders.len(), 2);
+    assert_eq!(r.contenders[0].gap, 0.0, "第一名的差距是 0");
+    assert!(
+        r.contenders[1].score <= r.contenders[0].score,
+        "第二名不该高过第一名: {r:?}"
+    );
+    assert!(
+        r.contenders[1].gap <= r.contenders[0].score,
+        "差距不应超过第一名的分数: {r:?}"
+    );
+
+    // 顶层也要能一眼看到被抢的 query
+    assert_eq!(report.contested_queries.len(), 1);
+    assert_eq!(report.contested_queries[0].query, "webhook retry");
+    assert_eq!(report.contested_queries[0].contenders.len(), 2);
+}
+
+/// 蚕食信号一：分数差距大 → 不报争抢。
+///
+/// 一篇明显领先时，引擎挑它没别的可选 —— 没有流量被分走。
+#[test]
+fn wide_gap_is_not_reported_as_contested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    // 一篇标题里全是目标词，另一篇只在正文里出现一次 → 分数差悬殊
+    write_doc(
+        &docs,
+        "a.md",
+        "# Webhook Retry\n\nwebhook retry webhook retry webhook retry\n",
+    );
+    write_doc(&docs, "b.md", "# Other\n\nsome webhook mention here\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let r = &report.results[0];
+    assert!(!r.contested, "差距大不该报争抢: {r:?}");
+    assert!(r.contenders.is_empty());
+    assert!(report.contested_queries.is_empty());
+}
+
+/// 蚕食信号一：只有一篇命中 → 不算争抢。
+#[test]
+fn single_hit_is_not_contested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook\n\nwebhook only\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(!report.results[0].contested);
+    assert!(report.contested_queries.is_empty());
+}
+
+/// 蚕食信号一：阈值可配 —— 放宽后同一批文档开始报争抢。
+#[test]
+fn contest_ratio_is_configurable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook Retry\n\nwebhook retry policy\n");
+    write_doc(&docs, "b.md", "# Other\n\nwebhook mentioned once here\n");
+
+    // 默认阈值下不报：标题命中与正文命中差着几个数量级
+    let strict = run_check(
+        std::slice::from_ref(&docs),
+        &[q("webhook", "en")],
+        &tmp.path().join("idx1"),
+        &Config::default(),
+    )
+    .unwrap();
+    assert!(!strict.results[0].contested, "{:?}", strict.results[0]);
+
+    // 放宽到 0.01 就该报：两篇毕竟都命中了同一个词
+    let loose = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx2"),
+        &Config {
+            contest_ratio: 0.01,
+            ..Config::default()
+        },
+    )
+    .unwrap();
+    assert!(loose.results[0].contested, "{:?}", loose.results[0]);
+    assert_eq!(loose.results[0].contenders.len(), 2);
+}
+
+/// 蚕食信号二：两篇标题词集高度重合 → 报重叠。
+#[test]
+fn highly_overlapping_pages_are_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(
+        &docs,
+        "a.md",
+        "# Webhook Retry Policy\n\n## Overview\n\n## Backoff\n\nbody text\n",
+    );
+    write_doc(
+        &docs,
+        "b.md",
+        "# Webhook Retry Policy\n\n## Overview\n\n## Backoff\n\nother body\n",
+    );
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.overlapping_pages.len(), 1, "{:?}", report.overlapping_pages);
+    let p = &report.overlapping_pages[0];
+    assert!(p.a.ends_with("a.md"), "{p:?}");
+    assert!(p.b.ends_with("b.md"), "{p:?}");
+    assert!(p.similarity > 0.6, "{p:?}");
+    assert!(p.shared_terms.contains(&"webhook".to_string()), "{p:?}");
+    assert!(p.shared_terms.contains(&"backoff".to_string()), "{p:?}");
+}
+
+/// 蚕食信号二：标题词集不重合 → 不报重叠。
+#[test]
+fn non_overlapping_pages_are_not_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook Retry\n\n## Overview\n\nbody\n");
+    write_doc(&docs, "b.md", "# Kafka Consumer\n\n## Offsets\n\nbody\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(
+        report.overlapping_pages.is_empty(),
+        "{:?}",
+        report.overlapping_pages
+    );
+}
+
+/// 两个信号都出现在同一份报告里，且 JSON 能反序列化回来。
+#[test]
+fn cannibalization_signals_survive_json_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook Retry\n\nwebhook retry body\n");
+    write_doc(&docs, "b.md", "# Webhook Retry\n\nwebhook retry body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let js = hitcheck::report::json::render(&report).unwrap();
+    assert!(js.contains("contested_queries"), "{js}");
+    assert!(js.contains("overlapping_pages"), "{js}");
+
+    let back: hitcheck::report::types::Report = serde_json::from_str(&js).unwrap();
+    assert_eq!(back, report);
+}
+
+/// Markdown 里要有两节人话：被抢的 query 与抢同一批词的页面。
+#[test]
+fn markdown_explains_cannibalization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook Retry\n\nwebhook retry body\n");
+    write_doc(&docs, "b.md", "# Webhook Retry\n\nwebhook retry body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("Contended queries"), "{md}");
+    assert!(md.contains("Overlapping pages"), "{md}");
+    // 结论句与边界都要在
+    assert!(md.contains("其余的等于没有"), "{md}");
+    assert!(md.contains("不是判决"), "{md}");
+    assert!(md.contains("共享的是词，不是意思"), "{md}");
+}
+
+/// 没有争抢与重叠时，两节仍然出现并明说「没有」——
+/// 沉默会让读者以为工具漏了。
+#[test]
+fn markdown_says_so_when_there_is_no_cannibalization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook\n\nwebhook body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("没有发现多篇页面咬得紧"), "{md}");
+    assert!(md.contains("没有发现标题与小标题高度重合"), "{md}");
+}
