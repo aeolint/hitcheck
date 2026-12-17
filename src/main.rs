@@ -84,6 +84,13 @@ struct Cli {
     #[arg(long, default_value_t = 0.6, value_name = "RATIO")]
     overlap: f32,
 
+    /// 近重复阈值：正文相似度超过它就报近重复页面
+    ///
+    /// 用比值不用绝对差：正文长度差一截的两篇，相似度天然低，
+    /// 绝对差会把「一篇长一篇短」也报成重复。
+    #[arg(long, default_value_t = 0.8, value_name = "RATIO")]
+    near_dup: f32,
+
     /// 日志级别
     #[arg(long, default_value = "warn", value_name = "LEVEL")]
     log_level: String,
@@ -137,6 +144,7 @@ fn main() -> Result<()> {
         default_query_lang: cli.query_lang.clone(),
         contest_ratio: cli.contest_ratio,
         overlap: cli.overlap,
+        near_dup: cli.near_dup,
         ..Config::default()
     };
     for (lang, family) in &cli.tokenizer {

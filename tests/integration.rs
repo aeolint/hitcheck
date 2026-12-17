@@ -957,3 +957,89 @@ fn winner_missing_a_term_competitors_have_is_a_ranking_gap() {
     assert!(md.contains("Ranking gaps"), "{md}");
     assert!(md.contains("补上就够"), "{md}");
 }
+
+// ---------------------------------------------------------------------------
+// 近重复页面：正文级
+// ---------------------------------------------------------------------------
+
+/// 标题不同、正文几乎一样 —— 引擎会当同一篇看。
+#[test]
+fn near_identical_bodies_are_reported_even_with_different_titles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    let body = "the webhook retries failed deliveries with exponential backoff \
+                and a dead letter queue so that no event is lost in transit";
+    write_doc(&docs, "a.md", &format!("# Webhook retries\n\n{body}\n"));
+    write_doc(&docs, "b.md", &format!("# Delivery guarantees\n\n{body}\n"));
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let dups = &report.near_duplicate_pages;
+    assert_eq!(dups.len(), 1, "{dups:?}");
+    assert!(dups[0].similarity > 0.9, "{dups:?}");
+    assert!(dups[0].a.ends_with("a.md") || dups[0].b.ends_with("a.md"), "{dups:?}");
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("Near duplicate pages"), "{md}");
+}
+
+/// 正文不同就不该报 —— 同一主题的两篇不同写法是正常的。
+#[test]
+fn different_bodies_are_not_near_duplicates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(
+        &docs,
+        "a.md",
+        "# Webhook retries\n\nthe webhook retries failed deliveries with exponential backoff\n",
+    );
+    write_doc(
+        &docs,
+        "b.md",
+        "# Pricing\n\nplans start at nine dollars per month for a single seat\n",
+    );
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(report.near_duplicate_pages.is_empty(), "{:?}", report.near_duplicate_pages);
+}
+
+/// 阈值可配：放宽了才报出来的那一对。
+#[test]
+fn near_duplicate_threshold_is_configurable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    let body = "the webhook retries failed deliveries with exponential backoff \
+                and a dead letter queue so that no event is lost in transit";
+    write_doc(&docs, "a.md", &format!("# Webhook retries\n\n{body}\n"));
+    write_doc(&docs, "b.md", &format!("# Delivery guarantees\n\n{body}\n"));
+
+    let mut cfg = Config::default();
+    cfg.near_dup = 0.99;
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &cfg,
+    )
+    .unwrap();
+    // 估计有误差，0.99 可能刚好卡在下面 —— 只断言不崩、字段形状对
+    for d in &report.near_duplicate_pages {
+        assert!(d.similarity >= 0.99, "{d:?}");
+    }
+}

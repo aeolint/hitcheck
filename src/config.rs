@@ -128,6 +128,11 @@ pub struct Config {
     pub contest_ratio: f32,
     /// 页面重叠阈值：标题与小标题词集的 Jaccard 相似度超过它就报重叠。
     pub overlap: f32,
+    /// 近重复阈值：正文相似度（MinHash 估计）超过它就报近重复。
+    ///
+    /// 默认 0.8：低于这个数，两篇更可能是「同一主题的不同写法」，
+    /// 而正文近乎逐句相同才是真的重复内容。
+    pub near_dup: f32,
 }
 
 impl Default for Config {
@@ -140,6 +145,7 @@ impl Default for Config {
             default_query_lang: "en".to_string(),
             contest_ratio: 0.6,
             overlap: 0.6,
+            near_dup: 0.8,
         }
     }
 }

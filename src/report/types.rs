@@ -128,6 +128,22 @@ fn is_question_word(term: &str) -> bool {
     QUESTION_WORDS.contains(&term.to_ascii_lowercase().as_str())
 }
 
+/// 一对正文几乎一样的页面。
+///
+/// 与 `OverlappingPages` 的区别：那一对看的是**标题与小标题**
+/// （页面「声称自己讲什么」），这一对看的是**正文**
+/// （页面实际上写了什么）。标题会改，正文不会 ——
+/// 两篇标题不同但正文九成一样，才是真正的重复内容。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NearDuplicate {
+    /// 页面 A 的路径。
+    pub a: String,
+    /// 页面 B 的路径。
+    pub b: String,
+    /// 正文相似度（MinHash 估计的 Jaccard）。
+    pub similarity: f32,
+}
+
 /// 一条 query 的结果。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct QueryResultOut {
@@ -180,6 +196,9 @@ pub struct Report {
     /// 排第一的页面缺了竞争页有的词 —— 该往那一页补，而不是写新页。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranking_gaps: Vec<RankingGap>,
+    /// 正文近乎一样的页面 —— 自己跟自己抢。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near_duplicate_pages: Vec<NearDuplicate>,
 }
 
 impl Report {
@@ -211,6 +230,7 @@ impl Report {
             content_gaps,
             gap_topics,
             ranking_gaps,
+            near_duplicate_pages: Vec::new(),
         }
     }
 }

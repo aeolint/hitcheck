@@ -125,8 +125,38 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
     out.push_str(&ranking_gap_section(report));
     out.push_str(&contended_section(report));
     out.push_str(&overlapping_section(report));
+    out.push_str(&near_duplicate_section(report));
 
     Ok(out)
+}
+
+/// 「近重复页面」一节 —— 正文级。
+///
+/// 与「标题重合」那节是两件事：那一节看页面**声称**自己讲什么，
+/// 这一节看页面**实际上**写了什么。标题会改，正文不会 ——
+/// 两篇标题不同但正文九成一样，引擎会当同一篇看。
+fn near_duplicate_section(report: &Report) -> String {
+    let mut out = String::from("## Near duplicate pages（正文近乎一样）\n\n");
+    if report.near_duplicate_pages.is_empty() {
+        out.push_str("_没有正文近乎一样的页面。_\n\n");
+        return out;
+    }
+
+    out.push_str(
+        "> 正文相似度（MinHash 估计的 Jaccard）超过阈值。\n\
+         > 这两页在抢同一批词 —— 引擎会挑其中一篇，另一篇等于没有。\n\
+         > 合并它们，或者把其中一篇改写成另一个角度。\n\n",
+    );
+    out.push_str("| 页面 A | 页面 B | 正文相似度 |\n");
+    out.push_str("|---|---|---|\n");
+    for p in &report.near_duplicate_pages {
+        out.push_str(&format!(
+            "| `{}` | `{}` | {:.2} |\n",
+            p.a, p.b, p.similarity
+        ));
+    }
+    out.push('\n');
+    out
 }
 
 /// 「内容缺口」一节 —— 全站没有页面能答的 query。

@@ -8,6 +8,7 @@
 
 pub mod config;
 pub mod contest;
+pub mod dup;
 pub mod index;
 pub mod report;
 pub mod search;
@@ -113,7 +114,33 @@ pub fn run_check(
         config.overlap,
     );
 
+    // 近重复页面：正文级。标题会改，正文不会 ——
+    // 两篇标题不同但正文九成一样，才是真正的重复内容。
+    report.near_duplicate_pages = dup::near_duplicate_pairs(
+        &body_signatures(&ranker, &sources),
+        config.near_dup,
+    );
+
     Ok(report)
+}
+
+/// 抽出每篇文档正文的 MinHash 签名。
+///
+/// 与索引同源分词：混用分词器会让「像不像」这件事判错。
+fn body_signatures(
+    ranker: &search::ranker::Ranker,
+    sources: &[index::builder::SourceDoc],
+) -> Vec<dup::Signature> {
+    sources
+        .iter()
+        .map(|d| {
+            let tokens = ranker.analyze(&d.body, &d.lang);
+            dup::Signature {
+                path: d.path.clone(),
+                sig: dup::signature(&tokens),
+            }
+        })
+        .collect()
 }
 
 /// 抽出每篇文档的标题与小标题词集。

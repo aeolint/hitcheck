@@ -161,6 +161,9 @@ webhook timeout          # 普通词 → OR 语义
   ],
   "contested_queries": [],
   "overlapping_pages": [],
+  "near_duplicate_pages": [
+    { "a": "/docs/a.md", "b": "/docs/b.md", "similarity": 0.93 }
+  ],
   "content_gaps": [
     {
       "query": "webhook timeout retry",
@@ -185,6 +188,9 @@ webhook timeout          # 普通词 → OR 语义
 `contested` / `contenders` / `contested_queries` / `overlapping_pages` 是
 **蚕食检测**的字段，见下节「蚕食检测：页面之间互相抢流量」。
 没有争抢与重叠时它们是空的或不出现。
+
+`near_duplicate_pages` 是**正文级近重复**的字段，见下节「近重复页面」。
+没有近重复时它不出现。
 
 `content_gaps` / `gap_topics` / `ranking_gaps` 是**内容缺口**的字段，
 见下节「内容缺口：该写什么新文章」。没有缺口时它们不出现。
@@ -357,6 +363,39 @@ Markdown 里是两节：**Contended queries**（被抢的 query：哪几篇在�
 
 ---
 
+## 近重复页面：正文级
+
+「蚕食检测」信号二看的是**标题与小标题** —— 页面「声称自己讲什么」。
+这一节看的是**正文** —— 页面实际上写了什么。
+
+标题会改，正文不会。两篇标题不同但正文九成一样，才是真正的重复内容：
+引擎把它当同一篇看，另一篇等于没有。
+
+做法：正文切成 5 个词的 shingle，算 **MinHash 签名**（64 个哈希），
+用 banding 找候选对，再估 Jaccard。相似度超过 `--near-dup`（默认 0.8）就报。
+
+```json
+"near_duplicate_pages": [
+  { "a": "/docs/a.md", "b": "/docs/b.md", "similarity": 0.93 }
+]
+```
+
+**为什么用 MinHash 而不是直接算 Jaccard**：直接算是 O(n² × 集合大小)，
+一万篇文档跑不动。MinHash 把集合压成固定长度的签名，
+banding 只比较**可能**相似的候选对。
+
+### 三条边界
+
+- **这是词面信号，不是语义判断。** 两篇讲同一件事但用词完全不同，
+  词面看不出来；两篇共享了词但意思不同，词面也看不出来。
+- **跨语言的重复抓不到。** 中文页与英文页是同一篇内容的两种写法，
+  词面毫无重合 —— 这一对**要靠人看**（或者靠模型层）。
+- **我们说「这两页有多像」，不说「搜索引擎会怎么判」。** 官方口径是
+  重复内容不会被惩罚，只是信号分散、抓取浪费 —— 所以这是该合并的提示，
+  不是该害怕的判决。
+
+---
+
 ## 多语言 tokenizer
 
 tantivy 的一个字段只能挂一个 tokenizer，而中文要 jieba、日文要 ipadic、韩文要 ko-dic、
@@ -411,6 +450,7 @@ hitcheck --docs ... --queries ... --tokenizer zh=cedict --tokenizer en=simple
 | `--tokenizer <LANG=NAME>` | — | 覆盖 tokenizer，可重复。NAME ∈ `simple`/`jieba`/`cedict`/`ipadic`/`ko-dic` |
 | `--contest-ratio <RATIO>` | `0.7` | 争抢阈值：第二名的分数达到第一名的这个比例才算「咬得紧」 |
 | `--overlap <RATIO>` | `0.6` | 页面重叠阈值：标题与小标题词集的 Jaccard 相似度超过它就报重叠 |
+| `--near-dup <RATIO>` | `0.8` | 近重复阈值：正文相似度（MinHash 估计）超过它就报近重复 |
 | `--log-level <LEVEL>` | `warn` | 日志级别（tracing） |
 
 boost 作用在**查询**上（tantivy 的 schema 里没有字段权重这个东西），
@@ -467,7 +507,7 @@ hitcheck 的目标是为 **AEO** 服务的：验证"在词面检索下，我的�
 | **段落自包含性**：段落单独摘出来能不能读懂 | 首句无指代、实体名与标题一致 | ⏳ 待做 |
 | **段落粒度**：段落能不能当答案单元 | 引文字符串中位 28 词、检索块 117–134 词 | ⏳ 待做 |
 | **query 意图 → 内容结构匹配** | how to 要步骤 / vs 要对比表 / 数字要表格 | ⏳ 待做 |
-| **近重复页面**（body 级，不是标题级） | MinHash / SimHash | ⏳ 待做 |
+| **近重复页面**（body 级，不是标题级） | MinHash 签名 + banding，Jaccard 估计 | ✅ v0.5.0 |
 | **新鲜度** | 文档日期 | ⏳ 待做 |
 | **锚文本分布** | 锚文本被索引，词频分布 | ⏳ 待做 |
 | **术语/实体一致性**：同一产品多种叫法 | 站内词形归一与别名聚类 | ⏳ 待做 |
@@ -637,7 +677,8 @@ tests/
 cargo test
 ```
 
-79 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取（含 alt 文本）、schema 构建、停用词、
+86 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取（含 alt 文本）、schema 构建、停用词、
+MinHash 签名与 banding（相同正文即近重复、不同正文不是、短文档也有签名）、
 蚕食判定的比值与 Jaccard 计算；
 集成测试覆盖字段加权、短语相邻性、中文命中、状态判定、Top-K 不凑数、落盘、
 可复现性、tokenizer 覆盖生效、alt 文本命中、强弱命中区分、索引字段声明、
