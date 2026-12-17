@@ -120,6 +120,14 @@ pub struct Config {
     pub lang_tokenizers: std::collections::BTreeMap<String, TokenizerFamily>,
     /// query 语言的默认值：query 文件本身不标语言时用它。
     pub default_query_lang: String,
+    /// 争抢阈值：第二名的分数达到第一名的这个比例，才算「咬得紧」。
+    ///
+    /// 为什么用比值而不是绝对分差：BM25 的绝对分在不同 query 之间不可比
+    /// （query 词越多、文档越长，分数就越大），只有同一条 query 内的分数能比。
+    /// 比值把这条 query 内部的相对差距归一化，阈值才有稳定含义。
+    pub contest_ratio: f32,
+    /// 页面重叠阈值：标题与小标题词集的 Jaccard 相似度超过它就报重叠。
+    pub overlap: f32,
 }
 
 impl Default for Config {
@@ -130,6 +138,8 @@ impl Default for Config {
             bm25: Bm25Params::default(),
             lang_tokenizers: Default::default(),
             default_query_lang: "en".to_string(),
+            contest_ratio: 0.7,
+            overlap: 0.6,
         }
     }
 }
