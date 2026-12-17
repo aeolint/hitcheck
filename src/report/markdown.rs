@@ -7,12 +7,19 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
 
     out.push_str("# hitcheck 可检索性报告\n\n");
     out.push_str(&format!(
-        "- query 总数: {}\n- fully_hit: {}\n- partial_hit: {}\n- miss: {}\n\n",
+        "- query 总数: {}\n- fully_hit: {}\n- partial_hit: {}\n- miss: {}\n",
         report.summary.total_queries,
         report.summary.fully_hit,
         report.summary.partial_hit,
         report.summary.miss
     ));
+    if !report.content_gaps.is_empty() {
+        out.push_str(&format!(
+            "- 内容缺口: {} 条（全站没有页面能答的 query，见末尾一节）\n",
+            report.content_gaps.len()
+        ));
+    }
+    out.push('\n');
 
     // 说清楚「我们在哪儿找词」—— 缺词只给一个词，用户会以为工具错了
     out.push_str(&indexed_fields_note(report));
@@ -112,11 +119,111 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
         }
     }
 
-    // 蚕食检测的两节
+    // 跨页面的四节：先说该写什么、该补什么，再说流量被谁分走了
+    out.push_str(&content_gap_section(report));
+    out.push_str(&gap_topics_section(report));
+    out.push_str(&ranking_gap_section(report));
     out.push_str(&contended_section(report));
     out.push_str(&overlapping_section(report));
 
     Ok(out)
+}
+
+/// 「内容缺口」一节 —— 全站没有页面能答的 query。
+///
+/// 判定：**没有任何一篇页面同时覆盖这条 query 的全部词**。
+///
+/// 为什么不是「零命中」：BM25 是 OR 语义，只要有一个词出现就算命中，
+/// 于是零命中几乎不发生，真正的问题被掩盖 ——
+/// 站点有讲 aeolint 的页、有讲 sitemap 的页，就是没有一页讲两者怎么合起来。
+fn content_gap_section(report: &Report) -> String {
+    let mut out = String::from("## Content gaps（全站没有页面能答的 query）\n\n");
+    if report.content_gaps.is_empty() {
+        out.push_str("_每条 query 都有一篇页面能同时覆盖它的全部词。_\n\n");
+        return out;
+    }
+
+    out.push_str(
+        "> 这些 query 里，至少有一个词**全站没出现过** —— 没有任何一页能同时答全。\n\
+         > 引擎面对一条 query 只会挑一篇；缺的那些词就是选题。\n\n",
+    );
+    out.push_str("| query | lang | 全站没出现的词 | 已覆盖的词 |\n");
+    out.push_str("|---|---|---|---|\n");
+    for g in &report.content_gaps {
+        out.push_str(&format!(
+            "| `{}` | {} | {} | {} |\n",
+            g.query,
+            g.lang,
+            g.missing_terms.join(", "),
+            if g.covered_terms.is_empty() {
+                "-".to_string()
+            } else {
+                g.covered_terms.join(", ")
+            }
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+/// 「缺口主题」一节 —— 把缺口按词归并。
+///
+/// 三条 query 都缺 `robots.txt`，那是**一篇**文章的事，不是三篇。
+/// 这一节回答的是「写哪一篇」，而不只是「缺什么」。
+fn gap_topics_section(report: &Report) -> String {
+    let mut out = String::from("## Gap topics（该写哪一篇）\n\n");
+    if report.gap_topics.is_empty() {
+        out.push_str("_没有可归并的缺口。_\n\n");
+        return out;
+    }
+
+    out.push_str(
+        "> 同一个词缺了几条 query —— 那就是**一篇**新页面的选题，\n\
+         > 而不是几篇。缺得最多的词排最前。\n\n",
+    );
+    out.push_str("| 缺这个词的 query 数 | 词 | 需要它的 query |\n");
+    out.push_str("|---|---|---|\n");
+    for t in &report.gap_topics {
+        out.push_str(&format!(
+            "| {} | `{}` | {} |\n",
+            t.queries.len(),
+            t.term,
+            t.queries.join("; ")
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+/// 「该补词的页面」一节。
+///
+/// 与内容缺口是两件事：
+/// **内容缺口**是全站都没这个词 —— 该写一篇新页面。
+/// **这一节**是全站有这个词，只是排第一的那一页没有 —— 补上就够。
+/// 报告把它们分开，是因为一个要花一天，一个要改一句话。
+fn ranking_gap_section(report: &Report) -> String {
+    let mut out = String::from("## Ranking gaps（该往哪一页补词）\n\n");
+    if report.ranking_gaps.is_empty() {
+        out.push_str("_排第一的页面没有缺竞争页有的词。_\n\n");
+        return out;
+    }
+
+    out.push_str(
+        "> 这些词**全站都有**，只是排第一的那一页没有。\n\
+         > 补上就够 —— 不需要为它写新文章。\n\n",
+    );
+    out.push_str("| query | 该补词的页面 | 缺的词 |\n");
+    out.push_str("|---|---|---|\n");
+    for g in &report.ranking_gaps {
+        out.push_str(&format!(
+            "| `{}` | `{}` | {} |\n",
+            g.query,
+            g.path,
+            g.missing_terms.join(", ")
+        ));
+    }
+    out.push('\n');
+    out
 }
 
 /// 「被抢的 query」一节。

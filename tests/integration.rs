@@ -719,3 +719,233 @@ fn markdown_says_so_when_there_is_no_cannibalization() {
     assert!(md.contains("没有发现多篇页面咬得紧"), "{md}");
     assert!(md.contains("没有发现标题与小标题高度重合"), "{md}");
 }
+
+// ---------------------------------------------------------------------------
+// 内容缺口：全站没有页面能答的 query
+// ---------------------------------------------------------------------------
+
+/// 有一个词全站没出现过 —— 这条 query 就是缺口。
+#[test]
+fn query_with_a_missing_term_is_a_content_gap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Idempotency\n\nretry safe requests\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("idempotency pricing", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.content_gaps.len(), 1, "{:?}", report.content_gaps);
+    let gap = &report.content_gaps[0];
+    assert_eq!(gap.query, "idempotency pricing");
+    assert_eq!(gap.missing_terms, vec!["pricing".to_string()]);
+    assert_eq!(gap.covered_terms, vec!["idempotency".to_string()]);
+}
+
+/// 每个词都被某篇页面覆盖 —— 不是缺口。
+#[test]
+fn fully_covered_query_is_not_a_content_gap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Idempotency\n\npricing is explained here\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("idempotency pricing", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(report.content_gaps.is_empty(), "{:?}", report.content_gaps);
+    assert!(report.gap_topics.is_empty(), "{:?}", report.gap_topics);
+}
+
+/// 几条 query 缺同一个词 —— 那是**一篇**文章，不是几篇。
+#[test]
+fn gaps_sharing_a_term_become_one_topic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook\n\nwebhook body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en"), q("webhook timeout", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.content_gaps.len(), 2);
+    let retry = report
+        .gap_topics
+        .iter()
+        .find(|t| t.term == "retry")
+        .expect("retry 应是一个缺口主题");
+    assert_eq!(retry.queries, vec!["webhook retry".to_string()]);
+    let timeout = report
+        .gap_topics
+        .iter()
+        .find(|t| t.term == "timeout")
+        .expect("timeout 应是一个缺口主题");
+    assert_eq!(timeout.queries, vec!["webhook timeout".to_string()]);
+}
+
+/// 全是停用词的 query 没有主题 —— 不该被报成「该写一篇」。
+#[test]
+fn all_stopword_query_is_not_a_content_gap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook\n\nwebhook body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("of the", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(report.results[0].terms.is_empty(), "{:?}", report.results[0].terms);
+    assert!(report.content_gaps.is_empty(), "{:?}", report.content_gaps);
+}
+
+/// 问句词（how / what …）不是主题 —— 页面不写 "how" 不等于没讲这个主题。
+/// 停用词表是保守的（那是给检索用的），缺口这一层要自己滤。
+#[test]
+fn question_words_do_not_create_a_gap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    // 页面把 "install" 与 "idempotency" 都写了，只有问句词 "how" 没出现
+    write_doc(&docs, "a.md", "# Install idempotency\n\nretry safe requests\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("how to install idempotency", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    // "how" 全站没出现，但它不是主题 —— 不该报成缺口
+    assert!(report.content_gaps.is_empty(), "{:?}", report.content_gaps);
+}
+
+/// Markdown 要有缺口那两节，并且说清楚判据。
+#[test]
+fn markdown_has_the_content_gap_sections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Idempotency\n\nretry safe requests\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("idempotency pricing", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("Content gaps"), "{md}");
+    assert!(md.contains("Gap topics"), "{md}");
+    assert!(md.contains("pricing"), "{md}");
+}
+
+/// 目录里混着图片不能把整轮检查带崩 ——
+/// 用户喂进来的是站点目录，里面有图是常态。
+#[test]
+fn binary_files_in_a_docs_dir_are_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Idempotency\n\nretry safe requests\n");
+    fs::write(docs.join("og.png"), [0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]).unwrap();
+
+    let report = run_check(
+        &[docs],
+        &[q("idempotency", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.results.len(), 1);
+    // 图片不该被当成一篇文档
+    assert!(
+        report.results[0].top10.iter().all(|h| !h.path.ends_with(".png")),
+        "{:?}",
+        report.results[0].top10
+    );
+}
+
+/// 隐藏文件（裸仓里的 `.git` 是文件）不该被索引进去。
+#[test]
+fn hidden_files_are_not_indexed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Idempotency\n\nretry safe requests\n");
+    write_doc(&docs, ".git", "ref: refs/heads/main\nidempotency\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("idempotency", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert!(
+        report.results[0].top10.iter().all(|h| !h.path.ends_with(".git")),
+        "{:?}",
+        report.results[0].top10
+    );
+}
+
+/// 排第一的页面缺了竞争页有的词 —— 该补词，不是写新页。
+#[test]
+fn winner_missing_a_term_competitors_have_is_a_ranking_gap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    // winner：标题里有 webhook，正文里没有 retry
+    write_doc(&docs, "a.md", "# Webhook\n\nwebhook delivery\n");
+    // competitor：正文里两个词都有
+    write_doc(&docs, "b.md", "# Other\n\nwebhook retry policy\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let hits = &report.results[0].top10;
+    assert_eq!(hits.len(), 2);
+    assert!(hits[0].path.ends_with("a.md"), "a.md 应排第一: {hits:?}");
+
+    let gaps = &report.ranking_gaps;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].query, "webhook retry");
+    assert!(gaps[0].path.ends_with("a.md"), "{gaps:?}");
+    assert_eq!(gaps[0].missing_terms, vec!["retry".to_string()]);
+
+    // 这是「补词」，不是「写新页」—— 全站有这个词，所以不算内容缺口
+    assert!(report.content_gaps.is_empty(), "{:?}", report.content_gaps);
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("Ranking gaps"), "{md}");
+    assert!(md.contains("补上就够"), "{md}");
+}

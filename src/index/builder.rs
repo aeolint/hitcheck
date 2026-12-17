@@ -50,8 +50,15 @@ pub fn collect_sources(inputs: &[PathBuf], default_lang: &str) -> Result<Vec<Sou
 
     let mut docs = Vec::with_capacity(files.len());
     for file in files {
-        let raw = std::fs::read_to_string(&file)
-            .with_context(|| format!("读取文件失败: {}", file.display()))?;
+        // 读不出 UTF-8 的不是文档，是二进制。跳过去，不让整轮检查死在一个
+        // 图片或字体上 —— 用户喂进来的是站点目录，里面有图是常态。
+        let raw = match std::fs::read_to_string(&file) {
+            Ok(raw) => raw,
+            Err(e) => {
+                warn!("跳过非文本文件: {} ({})", file.display(), e);
+                continue;
+            }
+        };
         let ext = extract(&file, &raw)
             .with_context(|| format!("抽取内容失败: {}", file.display()))?;
         let lang = detect_lang(&file, default_lang);
@@ -73,14 +80,28 @@ fn collect_dir(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir).with_context(|| format!("读取目录失败: {}", dir.display()))? {
         let entry = entry?;
         let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
-            // 跳过常见噪声目录：索引目录本身不该被索引进去
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(name, ".git" | "node_modules" | "target" | ".hitcheck") {
+            // 跳过噪声目录：索引目录本身不该被索引进去
+            //
+            // 隐藏目录一律跳过（.git / .github / .cache …），但 `.well-known` 留着 ——
+            // llms.txt 有时放在那儿，那是给爬虫看的正文，不是噪声。
+            if name.starts_with('.') && name != ".well-known" {
+                continue;
+            }
+            if matches!(name, "node_modules" | "target" | ".hitcheck") {
                 continue;
             }
             collect_dir(&path, out)?;
         } else if path.is_file() {
+            // 隐藏文件跳过：`.git`（裸仓里它是个文件）、`.gitignore`、`.env` ——
+            // 它们不是页面，索引进去只会让报告里出现莫名其妙的命中。
+            if name.starts_with('.') {
+                continue;
+            }
+            if is_binary(&path) {
+                continue;
+            }
             let kind = kind_of(&path);
             if matches!(kind, DocKind::Html | DocKind::Markdown | DocKind::Text) {
                 out.push(path);
@@ -88,6 +109,62 @@ fn collect_dir(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 已知是二进制的扩展名。
+///
+/// 为什么要在遍历时跳过，而不是只靠「读不出 UTF-8 就跳过」：
+/// 一个站点目录里有几十张图是常态，逐个报警是噪音。
+/// 扩展名判断是廉价的；真的漏网了，后面还有 UTF-8 那一道关。
+fn is_binary(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "ico"
+            | "bmp"
+            | "tiff"
+            | "svg"
+            | "pdf"
+            | "zip"
+            | "gz"
+            | "xz"
+            | "bz2"
+            | "zst"
+            | "tar"
+            | "7z"
+            | "rar"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "eot"
+            | "mp3"
+            | "mp4"
+            | "webm"
+            | "ogg"
+            | "wav"
+            | "mov"
+            | "avi"
+            | "flac"
+            | "wasm"
+            | "so"
+            | "dylib"
+            | "dll"
+            | "exe"
+            | "bin"
+            | "class"
+            | "jar"
+            | "pyc"
+    )
 }
 
 /// 判断文档语言。
