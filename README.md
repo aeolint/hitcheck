@@ -67,9 +67,21 @@ cargo run -- --docs ./examples/docs --queries ./examples/queries.txt --format ma
 
 | 扩展名 | 处理方式 |
 |---|---|
-| `.html` `.htm` `.xhtml` | 抽 `<title>`、`<h1>`、`<h2>`、正文纯文本 |
-| `.md` `.markdown` `.mdx` | 抽 ATX / Setext 标题，其余当正文 |
+| `.html` `.htm` `.xhtml` | 抽 `<title>`、`<h1>`、`<h2>`、正文纯文本、图片 alt 文本 |
+| `.md` `.markdown` `.mdx` | 抽 ATX / Setext 标题，其余当正文，含 `![alt](url)` 的 alt 文本 |
 | 其他 | 纯文本：第一行当标题，其余当正文 |
+
+**索引哪些字段**：title、小标题（h1/h2）、正文与图片 alt 文本。
+
+**不索引 meta keywords 与 meta description。** meta keywords 搜索引擎 2009 年起就不看了；
+meta description 只影响搜索结果里显示的摘要，不影响能不能被检索到。
+报告里每个结果都带 `indexed_fields` 字段，说明「我们在哪儿找词」——
+不然看到「缺 xxx」会以为工具找错了地方。
+
+**图片 alt 文本进索引。** 搜索引擎把 alt 当作页面文本索引（图片是链接时 alt 还充当锚文本），
+所以只写在 alt 里的词真实检索能命中 —— 报告若说它「缺」就是在说谎。
+HTML 的 `<img alt>` / `<area alt>` 与 Markdown 的 `![alt](url)` 都收进正文（正文级，不单开字段）。
+空 alt（`alt=""`）不收 —— 那是「装饰性图片」的意思。
 
 **HTML 只抽可见文本。** `<script>` / `<style>` / `<noscript>` / `<template>` / `<svg>`
 的整棵子树会被跳过 —— 它们常含大量标识符词（`webpack`、`config`），
@@ -124,6 +136,7 @@ webhook timeout          # 普通词 → OR 语义
 ```json
 {
   "summary": { "total_queries": 10, "fully_hit": 6, "partial_hit": 3, "miss": 1 },
+  "indexed_fields": ["title", "headings", "body (incl. image alt text)"],
   "results": [
     {
       "query": "webhook timeout retry",
@@ -135,10 +148,12 @@ webhook timeout          # 普通词 → OR 语义
           "path": "/docs/api.md",
           "score": 12.4,
           "matched_terms": ["webhook", "timeout"],
-          "missing_terms": ["retry"]
+          "missing_terms": ["retry"],
+          "weak_terms": ["timeout"]
         }
       ],
       "missing_terms_global": ["retry"],
+      "weak_terms_global": [],
       "lang": "en"
     }
   ]
@@ -147,7 +162,7 @@ webhook timeout          # 普通词 → OR 语义
 
 ### Markdown
 
-`--format markdown` 出汇总表 + 每条 query 一节（rank / path / score / matched / missing）。
+`--format markdown` 出汇总表 + 每条 query 一节（rank / path / score / matched / missing / weak）。
 
 ### 状态判定
 
@@ -160,7 +175,20 @@ webhook timeout          # 普通词 → OR 语义
 `missing_terms_global` = 整个候选集里都没出现过的词；
 每篇文档的 `missing_terms` = 这一篇缺哪些词。
 
-**Top-K 从候选集里排，候选集 = 至少命中一个 query term 的文档。不凑数、不塞入未命中文档。**
+### 强命中与弱命中
+
+字段权重不同（title ×3 / h1 ×2 / h2 ×1.5 / body ×1），
+所以「词在标题」与「词只在正文」对能不能被检索到不是一回事。
+
+- **强命中**：词出现在 title 或小标题（h1/h2）里
+- **弱命中**：词只出现在正文里（含图片 alt 文本）
+- **缺失**：词整个文档里都没有
+
+**弱不是缺。** 弱命中的词仍然算命中，`status` 与 `missing_terms` 的语义不变 ——
+弱信息只体现在 `weak_terms` / `weak_terms_global` 上，用来提醒「这个词的位置不理想」。
+
+`weak_terms` = 这一篇文档里只在正文出现的词；
+`weak_terms_global` = 整个候选集里没有任何一篇把它放进标题/小标题的词。
 候选不足 K 就给实际数量。
 
 ---
@@ -309,9 +337,9 @@ tests/
 cargo test
 ```
 
-35 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取、schema 构建、停用词；
+45 个测试：单元测试覆盖 query 解析、HTML/Markdown 抽取（含 alt 文本）、schema 构建、停用词；
 集成测试覆盖字段加权、短语相邻性、中文命中、状态判定、Top-K 不凑数、落盘、
-可复现性、tokenizer 覆盖生效。
+可复现性、tokenizer 覆盖生效、alt 文本命中、强弱命中区分、索引字段声明。
 
 ---
 

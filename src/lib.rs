@@ -64,6 +64,7 @@ pub fn run_check(
                 score: h.score,
                 matched_terms: h.matched_terms.clone(),
                 missing_terms: h.missing_terms.clone(),
+                weak_terms: h.weak_terms.clone(),
             })
             .collect();
 
@@ -73,6 +74,7 @@ pub fn run_check(
             status,
             top10,
             missing_terms_global: r.missing_global.clone(),
+            weak_terms_global: r.weak_global.clone(),
             dropped_terms: r.parsed.dropped.clone(),
             lang,
         });

@@ -14,6 +14,10 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
         report.summary.miss
     ));
 
+    // 说清楚「我们在哪儿找词」—— 缺词只给一个词，用户会以为工具错了
+    out.push_str(&indexed_fields_note(report));
+    out.push('\n');
+
     out.push_str("| # | query | lang | status | 命中数 | 全局缺失词 |\n");
     out.push_str("|---|---|---|---|---|---|\n");
     for (i, r) in report.results.iter().enumerate() {
@@ -46,6 +50,12 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
                 r.missing_terms_global.join(", ")
             ));
         }
+        if !r.weak_terms_global.is_empty() {
+            out.push_str(&format!(
+                "- 全局弱词（只在正文出现）: {}\n",
+                r.weak_terms_global.join(", ")
+            ));
+        }
         if !r.dropped_terms.is_empty() {
             out.push_str(&format!(
                 "- 停用词已丢弃: {}\n",
@@ -59,11 +69,11 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
             continue;
         }
 
-        out.push_str("| rank | path | score | matched | missing |\n");
-        out.push_str("|---|---|---|---|---|\n");
+        out.push_str("| rank | path | score | matched | missing | weak |\n");
+        out.push_str("|---|---|---|---|---|---|\n");
         for h in &r.top10 {
             out.push_str(&format!(
-                "| {} | `{}` | {:.4} | {} | {} |\n",
+                "| {} | `{}` | {:.4} | {} | {} | {} |\n",
                 h.rank,
                 h.path,
                 h.score,
@@ -76,13 +86,40 @@ pub fn render(report: &Report) -> anyhow::Result<String> {
                     "-".to_string()
                 } else {
                     h.missing_terms.join(", ")
+                },
+                if h.weak_terms.is_empty() {
+                    "-".to_string()
+                } else {
+                    h.weak_terms.join(", ")
                 }
             ));
         }
         out.push('\n');
+
+        // 只在有弱词时才解释 —— 每次都放这句就成了噪音
+        if r.top10.iter().any(|h| !h.weak_terms.is_empty()) {
+            out.push_str(
+                "> weak 列里的词只出现在正文里 —— 对检索来说这是弱信号，\
+                 它们确实出现了，但没进标题或小标题。\n\n",
+            );
+        }
     }
 
     Ok(out)
+}
+
+/// 说明索引了哪些字段、没索引哪些字段。
+///
+/// 为什么要说「不索引 meta keywords / description」：
+/// 用户看到报告说缺某个词，第一反应是「这个词明明在 meta 里」。
+/// 说清楚不索引它们，就不会有这种困惑 —— 而不索引是有理由的：
+/// meta keywords 搜索引擎 2009 年起就不看了，meta description 只影响摘要。
+fn indexed_fields_note(report: &Report) -> String {
+    format!(
+        "> 索引范围: {}\n> \
+         不索引 meta keywords（搜索引擎 2009 年起就不看它）与 meta description（只影响摘要，不影响检索）。\n",
+        report.indexed_fields.join("、")
+    )
 }
 
 fn status_label(s: QueryStatus) -> &'static str {
@@ -101,6 +138,7 @@ pub fn empty_result(query: &str, lang: &str) -> QueryResultOut {
         status: QueryStatus::Miss,
         top10: Vec::new(),
         missing_terms_global: Vec::new(),
+        weak_terms_global: Vec::new(),
         dropped_terms: Vec::new(),
         lang: lang.to_string(),
     }

@@ -81,6 +81,18 @@ fn extract_html(raw: &str) -> Result<Extracted> {
     // 正文 = 遍历树，剔除 script/style/noscript/template/svg 的整棵子树
     let mut body_parts: Vec<String> = Vec::new();
     collect_visible_text(document.tree.root(), &mut body_parts);
+
+    // 图片的 alt 文本也进正文。
+    //
+    // 为什么：搜索引擎把 alt 当成页面文本索引（John Mueller：「it's like other text
+    // on the page」），图片是链接时 alt 还充当锚文本。
+    // 所以一个只写在 alt 里的词，真实检索能命中 —— 报告若说它「缺」就是在说谎。
+    // 为什么进 body 而不是单开字段：alt 是图片的文字替代，属于正文级信息；
+    // 单开字段会牵动 schema 与 boost，而这次的结论不该改权重。
+    let mut alt_parts: Vec<String> = Vec::new();
+    collect_alt_text(document.tree.root(), &mut alt_parts);
+    body_parts.extend(alt_parts);
+
     let body = clean_text(&body_parts.join(" "));
 
     Ok(Extracted {
@@ -90,6 +102,11 @@ fn extract_html(raw: &str) -> Result<Extracted> {
         body,
     })
 }
+
+/// 会带 alt 文本的标签。
+///
+/// `area` 与 `img` 同理：它是图片热区，alt 承担同样的文字替代作用。
+const ALT_TAGS: [&str; 2] = ["img", "area"];
 
 /// 需要整棵跳过的标签。
 const SKIP_TAGS: [&str; 5] = ["script", "style", "noscript", "template", "svg"];
@@ -110,6 +127,31 @@ fn collect_visible_text(node: ego_tree::NodeRef<'_, scraper::node::Node>, out: &
     }
     for child in node.children() {
         collect_visible_text(child, out);
+    }
+}
+
+/// 收集 `<img alt>` / `<area alt>` 的替代文本。
+///
+/// 为什么单独走一遍而不是在 `collect_visible_text` 里顺手取：
+/// alt 是属性不是文本节点，遍历文本节点拿不到它；而这个文本该不该进索引
+/// 与「它在树上是不是可见」是两个独立判断，分开写更清楚。
+///
+/// 空 alt（`alt=""`）不收 —— 那表达的是「装饰性图片」，不是文字替代，
+/// 收进去只会给索引添噪音。
+fn collect_alt_text(node: ego_tree::NodeRef<'_, scraper::node::Node>, out: &mut Vec<String>) {
+    if let Some(el) = node.value().as_element() {
+        let name = el.name().to_ascii_lowercase();
+        if ALT_TAGS.contains(&name.as_str()) {
+            if let Some(alt) = el.attr("alt") {
+                let alt = clean_text(alt);
+                if !alt.is_empty() {
+                    out.push(alt);
+                }
+            }
+        }
+    }
+    for child in node.children() {
+        collect_alt_text(child, out);
     }
 }
 
@@ -165,6 +207,16 @@ fn extract_markdown(raw: &str) -> Extracted {
 
         // 代码块内的 `#` 不是标题，但要进 body（代码里可能就有目标词）
         body.push(line.to_string());
+
+        // Markdown 图片 `![alt](url)` 的 alt 文本也要进 body。
+        //
+        // 为什么 HTML 与 Markdown 要对齐：同一份文档的两种写法，
+        // 搜索引擎看到的 alt 是一样的；只认一种会让「换个格式就误报缺失」。
+        // 空 alt（`![]()`）不收 —— 那是装饰性图片的写法。
+        for alt in markdown_alt_text(line) {
+            body.push(alt);
+        }
+
         i += 1;
     }
 
@@ -174,6 +226,37 @@ fn extract_markdown(raw: &str) -> Extracted {
         h2: h2.join(" "),
         body: clean_text(&body.join("\n")),
     }
+}
+
+/// 取出 Markdown 行里所有图片的 alt 文本。
+///
+/// 只认最常见的 `![alt](url)` 与 `![alt][ref]` 两种写法：
+/// 目标是「能收进绝大多数真实文档里的 alt」，不是做一个完整的 Markdown 解析器。
+/// 嵌套括号（`![a](b(c))`）不特殊处理 —— 括号里的内容对 alt 判定没有影响。
+fn markdown_alt_text(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // 找 `![`
+        if bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[') {
+            let alt_start = i + 2;
+            // alt 段到第一个 `]` 为止
+            let Some(rel_end) = bytes[alt_start..].iter().position(|c| *c == b']') else {
+                break;
+            };
+            let alt_end = alt_start + rel_end;
+            let alt = clean_text(&line[alt_start..alt_end]);
+            if !alt.is_empty() {
+                out.push(alt);
+            }
+            // 跳过 `]` 之后的 `(` 或 `[`，避免把链接目标当成 alt 再来一遍
+            i = alt_end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// 纯文本：第一行当标题（常见约定），其余当正文。
@@ -248,5 +331,42 @@ mod tests {
     #[test]
     fn clean_text_collapses_whitespace() {
         assert_eq!(clean_text("  a \n\n  b  "), "a b");
+    }
+
+    #[test]
+    fn html_alt_text_enters_body() {
+        // alt 是图片的文字替代，搜索引擎当页面文本索引 —— 漏掉它报告就会说谎
+        let html = r#"
+        <html><head><title>T</title></head><body>
+        <p>正文</p>
+        <img src="a.png" alt="webhook retry diagram">
+        <area shape="rect" alt="idempotency chart">
+        </body></html>"#;
+        let e = extract(std::path::Path::new("a.html"), html).unwrap();
+        assert!(e.body.contains("webhook retry diagram"), "{}", e.body);
+        assert!(e.body.contains("idempotency chart"), "{}", e.body);
+    }
+
+    #[test]
+    fn html_empty_alt_is_skipped() {
+        // alt="" 是装饰性图片的意思，不该进索引
+        let html = r#"<html><body><img src="a.png" alt=""><p>正文</p></body></html>"#;
+        let e = extract(std::path::Path::new("a.html"), html).unwrap();
+        assert_eq!(e.body, "正文");
+    }
+
+    #[test]
+    fn markdown_image_alt_enters_body() {
+        let md = "# 标题\n\n![webhook retry 示意图](a.png)\n\n正文\n";
+        let e = extract(std::path::Path::new("a.md"), md).unwrap();
+        assert!(e.body.contains("webhook retry 示意图"), "{}", e.body);
+    }
+
+    #[test]
+    fn markdown_empty_alt_is_skipped() {
+        // 空 alt 不额外收一段文字：body 里只剩原始行本身
+        let md = "![](a.png)\n\n正文\n";
+        let e = extract(std::path::Path::new("a.md"), md).unwrap();
+        assert_eq!(e.body, "![](a.png) 正文");
     }
 }

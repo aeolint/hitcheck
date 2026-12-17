@@ -330,3 +330,138 @@ fn describe_schema_recovers_tokenizer_family() {
     assert_eq!(back.langs["zh"].family, TokenizerFamily::ChineseCedict);
     assert_eq!(back.langs["zh"].title, hs.langs["zh"].title);
 }
+
+/// 图片 alt 里的词算命中 —— 搜索引擎把 alt 当页面文本索引，
+/// 只写在 alt 里的词真实检索能命中，报告若说它「缺」就是在说谎。
+#[test]
+fn alt_text_counts_as_a_hit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(
+        &docs,
+        "a.html",
+        "<html><head><title>Guide</title></head><body>\n\
+         <p>Body text.</p>\n\
+         <img src=\"x.png\" alt=\"webhook retry diagram\">\n\
+         </body></html>",
+    );
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        report.results[0].status,
+        QueryStatus::FullyHit,
+        "alt 里的词不该报缺失: {:?}",
+        report.results[0]
+    );
+    assert!(report.results[0].missing_terms_global.is_empty());
+    assert_eq!(report.results[0].top10.len(), 1);
+    assert!(report.results[0].top10[0]
+        .matched_terms
+        .contains(&"webhook".to_string()));
+}
+
+/// 只出现在正文里的词进 weak_terms —— 词出现了，但位置弱（body 权重最低）。
+/// status 语义不变：出现了就是出现了，不是缺失。
+#[test]
+fn body_only_term_is_weak_not_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(
+        &docs,
+        "a.md",
+        "# Guide\n\nwebhook appears only here in the body\n",
+    );
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let r = &report.results[0];
+    assert_eq!(r.status, QueryStatus::FullyHit, "弱不是缺");
+    assert!(r.missing_terms_global.is_empty());
+    assert_eq!(r.top10[0].weak_terms, vec!["webhook"]);
+    assert_eq!(r.weak_terms_global, vec!["webhook"]);
+}
+
+/// 出现在标题里的词不进 weak_terms —— 标题是强信号，没有弱化它。
+#[test]
+fn title_term_is_not_weak() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Webhook guide\n\nsome body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let r = &report.results[0];
+    assert_eq!(r.status, QueryStatus::FullyHit);
+    assert!(r.top10[0].weak_terms.is_empty(), "{:?}", r.top10[0]);
+    assert!(r.weak_terms_global.is_empty(), "{:?}", r.weak_terms_global);
+}
+
+/// 报告要说清楚「我们在哪儿找词」—— 否则用户看到缺词会以为工具错了。
+#[test]
+fn indexed_fields_appears_in_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# T\n\nwebhook\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("webhook", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    // JSON
+    let js = hitcheck::report::json::render(&report).unwrap();
+    assert!(js.contains("indexed_fields"), "{js}");
+    assert!(js.contains("alt text"), "{js}");
+
+    // Markdown
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("索引范围"), "{md}");
+    assert!(md.contains("meta keywords"), "{md}");
+}
+
+/// Markdown 里要有一句人话解释 weak 是什么。
+#[test]
+fn markdown_explains_weak_terms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    write_doc(&docs, "a.md", "# Guide\n\nretry happens only in the body\n");
+
+    let report = run_check(
+        &[docs],
+        &[q("retry", "en")],
+        &tmp.path().join("idx"),
+        &Config::default(),
+    )
+    .unwrap();
+
+    let md = hitcheck::report::markdown::render(&report).unwrap();
+    assert!(md.contains("retry"), "{md}");
+    assert!(md.contains("弱信号"), "{md}");
+}
