@@ -30,6 +30,10 @@ console.log(report.results[0].top10);
 console.log(report.content_gaps);  // 全站没页面能答全的 query
 console.log(report.gap_topics);    // 缺口按词归并 —— 该写哪一篇
 console.log(report.ranking_gaps);  // 排第一的页缺了竞争页有的词
+console.log(report.near_duplicate_pages);  // 正文近乎一样的页面
+
+// 阈值也能调（不给就用 CLI 的默认值）
+await check({ docs, queries, nearDup: 0.9, overlap: 0.7 });
 ```
 
 `check()` 返回报告对象；`checkMarkdown()` 返回 Markdown 简报字符串。

@@ -33,10 +33,22 @@ export function binaryPath() {
  * @param {number} [opts.topK]      取前几条，默认 10
  * @param {string} [opts.indexDir]  索引落盘目录
  * @param {string} [opts.format]    json（默认）或 markdown
+ * @param {number} [opts.contestRatio] 争抢阈值（第二名 ≥ 第一名 × 它才算咬得紧），默认 0.7
+ * @param {number} [opts.overlap]   标题重叠阈值（Jaccard），默认 0.6
+ * @param {number} [opts.nearDup]   正文近重复阈值，默认 0.8
  * @returns {Promise<object>}       报告（format=json 时是对象）
  */
 export function check(opts) {
-  const { docs, queries, topK, indexDir, format = 'json' } = opts || {};
+  const {
+    docs,
+    queries,
+    topK,
+    indexDir,
+    format = 'json',
+    contestRatio,
+    overlap,
+    nearDup,
+  } = opts || {};
   if (!docs) throw new Error('要检查的文档目录没给（docs）');
   if (!queries) throw new Error('query 文件没给（queries）');
 
@@ -58,6 +70,11 @@ export function check(opts) {
   const args = ['--docs', docs, '--queries', queries, '--format', format];
   if (topK !== undefined && topK !== null) args.push('--top-k', String(topK));
   if (indexDir) args.push('--index-dir', indexDir);
+  if (contestRatio !== undefined && contestRatio !== null) {
+    args.push('--contest-ratio', String(contestRatio));
+  }
+  if (overlap !== undefined && overlap !== null) args.push('--overlap', String(overlap));
+  if (nearDup !== undefined && nearDup !== null) args.push('--near-dup', String(nearDup));
 
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
