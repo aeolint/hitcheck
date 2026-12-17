@@ -768,6 +768,7 @@ fn fully_covered_query_is_not_a_content_gap() {
 }
 
 /// 几条 query 缺同一个词 —— 那是**一篇**文章，不是几篇。
+/// 只缺一条的词不进主题表 —— 它在 content_gaps 里已经写得清楚。
 #[test]
 fn gaps_sharing_a_term_become_one_topic() {
     let tmp = tempfile::tempdir().unwrap();
@@ -777,25 +778,32 @@ fn gaps_sharing_a_term_become_one_topic() {
 
     let report = run_check(
         &[docs],
-        &[q("webhook retry", "en"), q("webhook timeout", "en")],
+        &[
+            q("webhook retry", "en"),
+            q("webhook retry policy", "en"),
+            q("webhook timeout", "en"),
+        ],
         &tmp.path().join("idx"),
         &Config::default(),
     )
     .unwrap();
 
-    assert_eq!(report.content_gaps.len(), 2);
+    assert_eq!(report.content_gaps.len(), 3);
     let retry = report
         .gap_topics
         .iter()
         .find(|t| t.term == "retry")
         .expect("retry 应是一个缺口主题");
-    assert_eq!(retry.queries, vec!["webhook retry".to_string()]);
-    let timeout = report
-        .gap_topics
-        .iter()
-        .find(|t| t.term == "timeout")
-        .expect("timeout 应是一个缺口主题");
-    assert_eq!(timeout.queries, vec!["webhook timeout".to_string()]);
+    assert_eq!(
+        retry.queries,
+        vec!["webhook retry".to_string(), "webhook retry policy".to_string()]
+    );
+    // 只缺一条 query 的词不当主题 —— 那条缺口在 content_gaps 里已经说得清楚
+    assert!(
+        !report.gap_topics.iter().any(|t| t.term == "timeout"),
+        "{:?}",
+        report.gap_topics
+    );
 }
 
 /// 全是停用词的 query 没有主题 —— 不该被报成「该写一篇」。

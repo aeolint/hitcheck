@@ -311,6 +311,10 @@ fn gaps_from(results: &[QueryResultOut]) -> (Vec<ContentGap>, Vec<GapTopic>) {
     }
     let mut topics: Vec<GapTopic> = by_term
         .into_iter()
+        // 只收两条以上 query 共用的词。一条 query 缺一个词，那条缺口在
+        // `content_gaps` 里已经写得清楚；把它单列成「选题」是灌水 ——
+        // 而且像 "vs" 这种词，会把一堆不相干的对比 query 归成一组。
+        .filter(|(_, queries)| queries.len() >= 2)
         .map(|(term, queries)| GapTopic {
             term: term.to_string(),
             queries,
