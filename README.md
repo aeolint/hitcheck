@@ -503,8 +503,8 @@ hitcheck 的目标是为 **AEO** 服务的：验证"在词面检索下，我的�
 | 蚕食（页面级）：两篇抢同一批词 | title+headings 词集 Jaccard > `--overlap` | ✅ v0.3.0 |
 | **内容缺口**：哪些 query 没有页面能答全 | 全站没出现过的词（不是零命中 —— OR 语义下零命中几乎不发生） | ✅ v0.4.0 |
 | **站内缺词**：排第一的页面缺了竞争页有的词 | 赢家的 `missing_terms` ∩ 竞争页的词 | ✅ v0.4.0 |
-| **passage 级可答性**：query 落在哪一节、那节能不能独立成答 | 按标题切块，逐块检索与判定 | ⏳ 待做 |
-| **段落自包含性**：段落单独摘出来能不能读懂 | 首句无指代、实体名与标题一致 | ⏳ 待做 |
+| **passage 级可答性**：query 落在哪一节、那节能不能独立成答 | 按标题切块，逐块检索与判定 | ⏳ 待做（「能不能独立成答」那一半已做成 `aeo/passage-self-contained`；「query 落在哪一节」要改索引模型，还没做） |
+| **段落自包含性**：段落单独摘出来能不能读懂 | 开头是否指代上文 | ✅ `aeo/passage-self-contained`（aeolint 侧，2026-12-18） |
 | **段落粒度**：段落能不能当答案单元 | 引文字符串中位 28 词、检索块 117–134 词 | ⏳ 待做 |
 | **query 意图 → 内容结构匹配** | how to 要步骤 / vs 要对比表 / 数字要表格 | ⏳ 待做 |
 | **近重复页面**（body 级，不是标题级） | MinHash 签名 + banding，Jaccard 估计 | ✅ v0.5.0 |
@@ -519,15 +519,15 @@ hitcheck 的目标是为 **AEO** 服务的：验证"在词面检索下，我的�
 
 | 要模仿的行为 | 怎么模仿 | 状态 |
 |---|---|---|
-| **内部链接图：孤儿页、枢纽页、点击深度** | 出链图 + 从首页 BFS 算深度 | ⏳ 待做 |
-| sitemap 一致性：noindex 页在 sitemap / 双向差集 | 逐条探活 + 归一化比对 | ⏳ 待做 |
-| 软 404（200 但内容是不可用页） | 状态码 + 正文判定 | ⏳ 待做 |
-| 重定向链（> 1 跳、成环） | 跟到底并记路径 | ⏳ 待做 |
-| canonical 目标失效 / canonical 与 noindex 冲突 | 抓目标 + 归一化比对 | ⏳ 待做 |
-| URL 变体重复（大小写、尾斜杠、www、参数） | URL 归一化后集合比对 | ⏳ 待做 |
-| 站内 title / description 重复 | 全站集合比对 | ⏳ 待做 |
-| robots.txt 语法与分组匹配 | 只认 user-agent / allow / disallow / sitemap 四条 | ⏳ 待做 |
-| 跨语言 canonical / hreflang 互链 | 每个语言版本自指 canonical | ⏳ 待做 |
+| **内部链接图：孤儿页、枢纽页、点击深度** | 出链图 + 从首页 BFS 算深度 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| sitemap 一致性：noindex 页在 sitemap / 双向差集 | 逐条探活 + 归一化比对 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| 软 404（200 但内容是不可用页） | 状态码 + 正文判定 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| 重定向链（> 1 跳、成环） | 跟到底并记路径 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| canonical 目标失效 / canonical 与 noindex 冲突 | 抓目标 + 归一化比对 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| URL 变体重复（大小写、尾斜杠、www、参数） | URL 归一化后集合比对 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| 站内 title / description 重复 | 全站集合比对 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| robots.txt 语法与分组匹配 | 只认 user-agent / allow / disallow / sitemap 四条 | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
+| 跨语言 canonical / hreflang 互链 | 每个语言版本自指 canonical | ✅ `aeolint scan`（aeolint 侧，2026-12-18） |
 
 ### 四、模型层：现在归成一类，先不做
 
