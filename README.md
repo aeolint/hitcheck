@@ -1,5 +1,15 @@
 # hitcheck
 
+> **这个项目已经并进 [AEOLint](https://github.com/aeolint/aeolint)（2026-12-19）。**
+>
+> 词面层（BM25 索引 + 覆盖面判断）现在是 AEOLint 的一个模块：
+> `aeolint scan <url> --query "…"` 在抓下来的页面上建索引、跑 query，
+> 说清谁被检索到、命中了哪些词、缺哪些词，并据此判覆盖面。
+>
+> 本仓保留，是为了不打断已经装了它的人（crates.io 与 npm 上的包还在）。
+> **新东西别在这里加了** —— 词面层的代码现在在
+> [`aeolint/aeolint/crates/aeolint/src/lexical/`](https://github.com/aeolint/aeolint/tree/main/crates/aeolint/src/lexical)。
+
 **基于 Tantivy 的文档可检索性检测 CLI。**
 
 给定一批文档和一组 query，每次运行全量建落盘索引，用 BM25 逐条查询，
